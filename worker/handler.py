@@ -24,6 +24,8 @@ from pathlib import Path
 from shuttleai import media, teaser
 
 MODELS = Path(os.environ.get("SHUTTLEAI_MODELS", "/models"))
+# Bump on every worker change: health and every result report it, so tests show which build is live.
+WORKER_VERSION = "0.2.1"
 
 
 def health() -> dict:
@@ -106,6 +108,7 @@ def handle(job: dict) -> dict:
         err = out.pop("error")
         out["failure"] = {"code": err, "detail": str(out.pop("detail", ""))[:500]}
     out["mode"] = mode
+    out["worker_version"] = WORKER_VERSION
     out["elapsed_s"] = round(time.monotonic() - t0, 2)
     return out
 
