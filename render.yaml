@@ -1,0 +1,43 @@
+# Render Blueprint: API + job store. The web app (static site) is added in the next block.
+services:
+  - type: web
+    name: shuttleai-api
+    runtime: python
+    region: singapore
+    plan: starter
+    rootDir: api
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: prod
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: REDIS_URL
+        fromService: {type: keyvalue, name: shuttleai-jobs, property: connectionString}
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: http://localhost:5173
+      - key: JOBS_PER_IP_PER_DAY
+        value: "5"
+      - key: JOBS_PER_DAY
+        value: "200"
+      - key: MAX_UPLOAD_MB
+        value: "2048"
+      # Set these in the Render dashboard (never in git):
+      - {key: PUBLIC_API_URL, sync: false}
+      - {key: TURNSTILE_SECRET, sync: false}
+      - {key: R2_ACCOUNT_ID, sync: false}
+      - {key: R2_ACCESS_KEY_ID, sync: false}
+      - {key: R2_SECRET_ACCESS_KEY, sync: false}
+      - {key: R2_BUCKET, value: shuttleai-uploads}
+      - {key: RUNPOD_API_KEY, sync: false}
+      - {key: RUNPOD_ENDPOINT_ID, value: qmb7beluvdxqdu}
+  - type: keyvalue
+    name: shuttleai-jobs
+    region: singapore
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []

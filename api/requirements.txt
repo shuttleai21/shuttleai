@@ -1,0 +1,4 @@
+starlette>=0.37
+uvicorn[standard]>=0.30
+pydantic>=2.6
+redis>=5.0

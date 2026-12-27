@@ -10,3 +10,4 @@ __pycache__/
 *.mkv
 eval/metrics.json
 .DS_Store
+eval/smoke_teaser_report.json
