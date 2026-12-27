@@ -1,0 +1,701 @@
+{
+ "source": {
+  "platform": "youtube",
+  "video_id": "8Us-c0BX_ZQ",
+  "fps": 30,
+  "resolution": "1280x720",
+  "duration_s": 1861
+ },
+ "match": {
+  "event": "TN State Mini (U11) 2026",
+  "discipline": "BD",
+  "round": "SF",
+  "format": "3 x 15, cap 17",
+  "sides": {
+   "A": "Teal pair (coached, sample assumption)",
+   "B": "Red pair"
+  },
+  "note": "player names withheld (minors)"
+ },
+ "time_semantics": "t = first sampled second (1 s sampling) the new score is visible on the overlay; rally ends a few seconds earlier. t=null: change happened while overlay hidden.",
+ "games": [
+  {
+   "game": 1,
+   "start_t": 1,
+   "first_seen_score": "1–1",
+   "final": "15–12",
+   "winner": "A",
+   "points": [
+    {
+     "t": 5,
+     "score_after": "1–2",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 17,
+     "score_after": "2–2",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 33,
+     "score_after": "3–2",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 45,
+     "score_after": "4–2",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 59,
+     "score_after": "4–3",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 71,
+     "score_after": "5–3",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 99,
+     "score_after": "6–3",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 129,
+     "score_after": "6–4",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 161,
+     "score_after": "6–5",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 189,
+     "score_after": "7–5",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 262,
+     "score_after": "8–5",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 273,
+     "score_after": "9–5",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 285,
+     "score_after": "10–5",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 293,
+     "score_after": "11–5",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 311,
+     "score_after": "12–5",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 333,
+     "score_after": "12–6",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 351,
+     "score_after": "12–7",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 365,
+     "score_after": "12–8",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 407,
+     "score_after": "13–8",
+     "winner": "A",
+     "flag": "merged",
+     "order_known": false
+    },
+    {
+     "t": 407,
+     "score_after": "13–9",
+     "winner": "B",
+     "flag": "merged",
+     "order_known": false
+    },
+    {
+     "t": 441,
+     "score_after": "14–9",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 453,
+     "score_after": "14–10",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 467,
+     "score_after": "14–11",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 489,
+     "score_after": "14–12",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": null,
+     "score_after": "15–12",
+     "winner": "A",
+     "flag": "inferred",
+     "order_known": true
+    }
+   ],
+   "runs": [
+    {
+     "side": "A",
+     "length": 6,
+     "from_score": "6–5"
+    }
+   ],
+   "serve_hold": {
+    "A": {
+     "won": 8,
+     "served": 13,
+     "pct": 62
+    },
+    "B": {
+     "won": 5,
+     "served": 11,
+     "pct": 45
+    }
+   }
+  },
+  {
+   "game": 2,
+   "start_t": 558,
+   "first_seen_score": "0–0",
+   "final": "6–15",
+   "winner": "B",
+   "points": [
+    {
+     "t": 585,
+     "score_after": "0–1",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 593,
+     "score_after": "0–2",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 611,
+     "score_after": "0–3",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 639,
+     "score_after": "0–4",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 687,
+     "score_after": "0–5",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 699,
+     "score_after": "0–6",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 717,
+     "score_after": "1–6",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 741,
+     "score_after": "1–7",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": null,
+     "score_after": "1–8",
+     "winner": "B",
+     "flag": "inferred",
+     "order_known": true
+    },
+    {
+     "t": 849,
+     "score_after": "1–9",
+     "winner": "B",
+     "flag": "merged",
+     "order_known": false
+    },
+    {
+     "t": 849,
+     "score_after": "1–10",
+     "winner": "B",
+     "flag": "merged",
+     "order_known": false
+    },
+    {
+     "t": 861,
+     "score_after": "2–10",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 879,
+     "score_after": "2–11",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 891,
+     "score_after": "2–12",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 899,
+     "score_after": "3–12",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 911,
+     "score_after": "3–13",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 939,
+     "score_after": "3–14",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 957,
+     "score_after": "4–14",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 969,
+     "score_after": "5–14",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 977,
+     "score_after": "6–14",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": null,
+     "score_after": "6–15",
+     "winner": "B",
+     "flag": "inferred",
+     "order_known": true
+    }
+   ],
+   "runs": [
+    {
+     "side": "B",
+     "length": 6,
+     "from_score": "0–0"
+    },
+    {
+     "side": "B",
+     "length": 4,
+     "from_score": "1–6"
+    }
+   ],
+   "serve_hold": {
+    "A": {
+     "won": 2,
+     "served": 6,
+     "pct": 33
+    },
+    "B": {
+     "won": 10,
+     "served": 14,
+     "pct": 71
+    }
+   }
+  },
+  {
+   "game": 3,
+   "start_t": 1062,
+   "first_seen_score": "0–0",
+   "final": "15–17",
+   "winner": "B",
+   "points": [
+    {
+     "t": 1085,
+     "score_after": "0–1",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1095,
+     "score_after": "1–1",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1119,
+     "score_after": "1–2",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1137,
+     "score_after": "2–2",
+     "winner": "A",
+     "flag": "correction",
+     "order_known": true
+    },
+    {
+     "t": 1157,
+     "score_after": "3–2",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1179,
+     "score_after": "3–3",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1193,
+     "score_after": "3–4",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1221,
+     "score_after": "3–5",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1239,
+     "score_after": "3–6",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1265,
+     "score_after": "4–6",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1281,
+     "score_after": "4–7",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1305,
+     "score_after": "5–7",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": null,
+     "score_after": "5–8",
+     "winner": "B",
+     "flag": "inferred",
+     "order_known": true
+    },
+    {
+     "t": 1409,
+     "score_after": "6–8",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1427,
+     "score_after": "6–9",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1437,
+     "score_after": "7–9",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1457,
+     "score_after": "7–10",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1517,
+     "score_after": "8–10",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1557,
+     "score_after": "9–10",
+     "winner": "A",
+     "flag": "merged",
+     "order_known": false
+    },
+    {
+     "t": 1557,
+     "score_after": "10–10",
+     "winner": "A",
+     "flag": "merged",
+     "order_known": false
+    },
+    {
+     "t": 1581,
+     "score_after": "11–10",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1593,
+     "score_after": "12–10",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1629,
+     "score_after": "12–11",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1643,
+     "score_after": "13–11",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1655,
+     "score_after": "14–11",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1667,
+     "score_after": "14–12",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1683,
+     "score_after": "14–13",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1703,
+     "score_after": "14–14",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1715,
+     "score_after": "15–14",
+     "winner": "A",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1737,
+     "score_after": "15–15",
+     "winner": "B",
+     "flag": null,
+     "order_known": true
+    },
+    {
+     "t": 1760,
+     "score_after": "15–16",
+     "winner": "B",
+     "flag": "detector_miss",
+     "order_known": true
+    },
+    {
+     "t": null,
+     "score_after": "15–17",
+     "winner": "B",
+     "flag": "inferred",
+     "order_known": true
+    }
+   ],
+   "runs": [
+    {
+     "side": "B",
+     "length": 4,
+     "from_score": "3–2"
+    },
+    {
+     "side": "A",
+     "length": 5,
+     "from_score": "7–10"
+    }
+   ],
+   "serve_hold": {
+    "A": {
+     "won": 6,
+     "served": 15,
+     "pct": 40
+    },
+    "B": {
+     "won": 7,
+     "served": 16,
+     "pct": 44
+    }
+   }
+  }
+ ],
+ "reconciliation": [
+  {
+   "game": 1,
+   "scoreboard_final": "15–12",
+   "reconstructed_final": "15–12",
+   "points_reconstructed": 25,
+   "points_with_exact_time": 22,
+   "merged": 2,
+   "corrections": 0,
+   "inferred": 1,
+   "detector_misses": 0,
+   "agree": true
+  },
+  {
+   "game": 2,
+   "scoreboard_final": "6–15",
+   "reconstructed_final": "6–15",
+   "points_reconstructed": 21,
+   "points_with_exact_time": 17,
+   "merged": 2,
+   "corrections": 0,
+   "inferred": 2,
+   "detector_misses": 0,
+   "agree": true
+  },
+  {
+   "game": 3,
+   "scoreboard_final": "15–17",
+   "reconstructed_final": "15–17",
+   "points_reconstructed": 32,
+   "points_with_exact_time": 28,
+   "merged": 2,
+   "corrections": 1,
+   "inferred": 2,
+   "detector_misses": 1,
+   "agree": true
+  }
+ ]
+}

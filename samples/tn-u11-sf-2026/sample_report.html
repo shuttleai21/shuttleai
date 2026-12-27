@@ -1,0 +1,251 @@
+<title>shuttleAI Sample Report · TN U11 SF</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Layout: single reading column (max 980px), coach-briefing order: verdict → evidence → next match → pending → data quality. Reuses the shuttleAI workspace tokens. */
+:root{
+  --bg:#f6f7f8; --surface:#ffffff; --sunk:#eef0f2; --line:#dde1e5; --fg:#15181b; --fg2:#3d444b; --muted:#66707a;
+  --us:#178a7a; --us-soft:#d9f0ec; --them:#d0453f; --them-soft:#f9e1df;
+  --crit:#c93a3f; --crit-bg:#fbeaea; --ok:#1f7a55; --pending:#8a8f96; --accent:#2b6cb0;
+  --sans:'IBM Plex Sans',system-ui,-apple-system,Segoe UI,sans-serif; --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1113; --surface:#171a1d; --sunk:#14171a; --line:#2a2f35; --fg:#e8eaed; --fg2:#c3c9d0; --muted:#9aa3ad;
+  --us:#3fc7b2; --us-soft:#173430; --them:#f0716b; --them-soft:#3a1d1c; --crit:#f08a8d; --crit-bg:#2a1719; --ok:#4fd19a; --pending:#6b7580; --accent:#8cc4ff; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1113; --surface:#171a1d; --sunk:#14171a; --line:#2a2f35; --fg:#e8eaed; --fg2:#c3c9d0; --muted:#9aa3ad;
+  --us:#3fc7b2; --us-soft:#173430; --them:#f0716b; --them-soft:#3a1d1c; --crit:#f08a8d; --crit-bg:#2a1719; --ok:#4fd19a; --pending:#6b7580; --accent:#8cc4ff; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans);margin:0}
+.wrap{max-width:980px;margin:0 auto;padding-inline:20px;padding-block:28px 64px;display:flex;flex-direction:column;gap:40px}
+h1,h2,h3{margin:0;text-wrap:balance}
+h1{font-size:clamp(26px,4.2vw,38px);line-height:1.15;font-weight:600;letter-spacing:-.015em}
+h2{font-size:20px;font-weight:600}
+h3{font-size:16px;font-weight:600;line-height:1.35}
+p{margin:0}
+a{color:var(--accent)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.eyebrow{font:500 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.muted{color:var(--muted)}
+.sec{display:flex;flex-direction:column;gap:14px}
+.sec-head{display:flex;flex-direction:column;gap:4px}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:3px;font:600 10px/1 var(--mono);letter-spacing:.06em;white-space:nowrap;flex:none}
+.t-ver{border:1px solid var(--ok);color:var(--ok)}
+.t-inf{border:1px dashed var(--muted);color:var(--fg2)}
+.t-rec{background:var(--fg);color:var(--bg)}
+.t-pend{border:1px dashed var(--pending);color:var(--pending)}
+.t-crit{background:var(--crit);color:var(--bg)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;margin-right:5px}
+.d-us{background:var(--us)} .d-them{background:var(--them);border-radius:1px}
+/* header */
+.head{display:flex;flex-direction:column;gap:14px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 16px;font:13px var(--mono);color:var(--muted)}
+.scoreline{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,52px);gap:6px 10px;align-items:center;max-width:460px;font-variant-numeric:tabular-nums}
+.scoreline .n{font:600 15px var(--mono);text-align:center;padding:4px 0;border-radius:4px;background:var(--sunk)}
+.scoreline .n.w{background:var(--fg);color:var(--bg)}
+.scoreline .lbl{font-weight:600}
+.status{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.st{padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);display:flex;flex-direction:column;gap:4px}
+.st b{font:600 22px var(--mono)}
+.st.pend{border-style:dashed;background:transparent}
+/* chart */
+.chart{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 14px 8px;overflow-x:auto}
+.chart svg{display:block;width:100%;min-width:640px;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted);padding:6px 2px 0}
+/* findings */
+.finding{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.finding.crit{border-color:var(--crit)}
+.fh{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.fh h3{flex:1 1 300px;min-width:0}
+.ev{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;align-items:start;font-size:14px;color:var(--fg2)}
+.links{display:flex;flex-wrap:wrap;gap:6px}
+.links a{font:12px var(--mono);text-decoration:none;border:1px solid var(--line);border-radius:4px;padding:2px 7px;color:var(--fg2)}
+.links a:hover{border-color:var(--accent);color:var(--accent)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:640px){.grid2{grid-template-columns:1fr}}
+/* plan */
+.plan{display:flex;flex-direction:column;gap:10px}
+.move{display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;padding:16px 18px;border-radius:8px;background:var(--sunk);border:1px solid var(--line)}
+.move .k{font:600 26px/1 var(--mono);color:var(--muted)}
+.move div{display:flex;flex-direction:column;gap:6px}
+/* pending */
+.pend-card{border:1px dashed var(--line);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;background:repeating-linear-gradient(135deg,transparent 0 10px,var(--sunk) 10px 20px)}
+/* tables */
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:560px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--sunk)}
+tr:last-child td{border-bottom:0}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.ok{color:var(--ok);font-weight:600} .warn{color:var(--crit);font-weight:600}
+.note{font-size:13px;color:var(--muted)}
+@media (prefers-reduced-motion:no-preference){.finding,.move{transition:border-color .15s}}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:520px){.ev{grid-template-columns:1fr}}
+</style>
+
+<div class="wrap">
+
+<header class="head">
+  <span class="eyebrow">shuttleAI · V1 sample output · next-match prep</span>
+  <h1>We led 14–11 in the decider and lost six of the last seven points.</h1>
+  <p class="muted">Tamil Nadu State Mini (U11) Championship 2026 · Boys' doubles semi-final · Court 3. Coached team: <span class="dot d-us"></span><b>Teal pair</b> (T1/T2). Opponent: <span class="dot d-them"></span><b>Red pair</b> (R1/R2). Player names are withheld because the players are under 11.</p>
+  <div class="scoreline" aria-label="Final score by game">
+    <span></span><span class="eyebrow" style="text-align:center">G1</span><span class="eyebrow" style="text-align:center">G2</span><span class="eyebrow" style="text-align:center">G3</span>
+    <span class="lbl"><span class="dot d-us"></span>Teal (us)</span><span class="n w">15</span><span class="n">6</span><span class="n">15</span>
+    <span class="lbl"><span class="dot d-them"></span>Red</span><span class="n">12</span><span class="n w">15</span><span class="n w">17</span>
+  </div>
+  <div class="meta"><span>Source: <a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ" target="_blank" rel="noopener">YouTube · Fan4ever stream</a></span><span>31:01 recording</span><span>720p · 30 fps</span><span>15-point games, cap 17</span></div>
+</header>
+
+<section class="sec" aria-labelledby="s-status">
+  <div class="sec-head"><span class="eyebrow" id="s-status">What this report is built from</span></div>
+  <div class="status">
+    <div class="st"><span class="tag t-ver" style="align-self:flex-start">● VERIFIED</span><b>78 points</b><span class="note">Read from the on-screen scoreboard and checked against the official final card (12–15, 15–6, 17–15).</span></div>
+    <div class="st"><span class="tag t-ver" style="align-self:flex-start">● VERIFIED</span><b>3 / 3 games</b><span class="note">Reconstructed scores match the scoreboard. 67 of 78 points have an exact time.</span></div>
+    <div class="st pend"><span class="tag t-pend" style="align-self:flex-start">◌ PENDING CV</span><b>Shots &amp; positions</b><span class="note">Who hit what, where, and how points ended. Needs the CV pipeline (Stages 1–3).</span></div>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="s-flow">
+  <div class="sec-head"><span class="eyebrow">01 · Match flow</span><h2 id="s-flow">Point-by-point lead</h2><p class="muted">Above the line, Teal leads; below, Red leads. Each step is one point. Dots mark Teal game points and match points that were not converted.</p></div>
+  <div class="chart"><svg id="flow" viewBox="0 0 900 300" role="img" aria-label="Score margin for each point across three games"></svg>
+    <div class="legend"><span><span class="dot d-us"></span>Teal lead</span><span><span class="dot d-them"></span>Red lead</span><span>○ missed Teal game/match point</span><span>G1 joins at 1–1: the stream started after two points.</span></div>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="s-find">
+  <div class="sec-head"><span class="eyebrow">02 · What the scoreboard shows</span><h2 id="s-find">Findings</h2></div>
+
+  <article class="finding crit">
+    <div class="fh"><span class="tag t-crit">▲ PRIORITY</span><h3>We converted 1 of 8 game and match points.</h3><span class="tag t-ver">● VERIFIED</span></div>
+    <div class="ev"><span class="tag t-ver">OBSERVED</span><span>Game 1: game points at 14–9, 14–10, 14–11 lost; converted at 14–12. Game 3: match points at 14–11, 14–12, 14–13 and 15–14 all lost; Red won from 15–15.</span></div>
+    <div class="ev"><span class="tag t-inf">INFERRED</span><span>The match was decided by points played at 14+, not by the overall level. Teal won the long middle stretches of games 1 and 3.</span></div>
+    <div class="links" aria-label="Watch the lost game and match points"><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=432s" target="_blank" rel="noopener">G1 14–10 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=446s" target="_blank" rel="noopener">G1 14–11 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=468s" target="_blank" rel="noopener">G1 14–12 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=1646s" target="_blank" rel="noopener">G3 14–12 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=1662s" target="_blank" rel="noopener">G3 14–13 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=1682s" target="_blank" rel="noopener">G3 14–14 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=1716s" target="_blank" rel="noopener">G3 15–15 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=1738s" target="_blank" rel="noopener">G3 15–16 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=1778s" target="_blank" rel="noopener">G3 15–17 ▸</a></div>
+  </article>
+
+  <div class="grid2">
+    <article class="finding">
+      <div class="fh"><h3>Big leads shrink fast.</h3><span class="tag t-ver">● VERIFIED</span></div>
+      <div class="ev"><span class="tag t-ver">OBSERVED</span><span>Game 1: from 12–5, Red won 7 of the next 9 points (to 14–12). Game 3: from 14–11, Red won 6 of the last 7.</span></div>
+      <div class="links"><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=312s" target="_blank" rel="noopener">G1 12–6 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=330s" target="_blank" rel="noopener">G1 12–7 ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=344s" target="_blank" rel="noopener">G1 12–8 ▸</a></div>
+    </article>
+    <article class="finding">
+      <div class="fh"><h3>Our best stretches came from behind.</h3><span class="tag t-ver">● VERIFIED</span></div>
+      <div class="ev"><span class="tag t-ver">OBSERVED</span><span>6-point run in game 1 (6–5 → 12–5). 5-point run in game 3 (7–10 → 12–10).</span></div>
+      <div class="links"><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=168s" target="_blank" rel="noopener">G1 run ▸</a><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=1496s" target="_blank" rel="noopener">G3 run ▸</a></div>
+    </article>
+    <article class="finding">
+      <div class="fh"><h3>Game 2 was lost in the first six points.</h3><span class="tag t-ver">● VERIFIED</span></div>
+      <div class="ev"><span class="tag t-ver">OBSERVED</span><span>Red opened 6–0 and reached 14–3. Teal's late 3-point run (3–14 → 6–14) came too late.</span></div>
+      <div class="links"><a href="https://www.youtube.com/watch?v=8Us-c0BX_ZQ&t=560s" target="_blank" rel="noopener">G2 start ▸</a></div>
+    </article>
+    <article class="finding">
+      <div class="fh"><span class="dot d-them" style="margin-top:4px"></span><h3>Opponent profile: Red comes back from deficits.</h3><span class="tag t-ver">● VERIFIED</span></div>
+      <div class="ev"><span class="tag t-ver">OBSERVED</span><span>Recovered from 5–12 (G1, reached 12–14) and from 11–14 (G3, won 17–15). Strong starts when leading the match.</span></div>
+      <div class="ev"><span class="tag t-inf">INFERRED</span><span>A Teal lead is not safe against this pair until the game is over.</span></div>
+    </article>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="s-plan">
+  <div class="sec-head"><span class="eyebrow">03 · For the next match</span><h2 id="s-plan">Plan and training</h2><p class="muted">From one match, so treat these as a starting point. The "why" behind each one arrives once the CV stages run.</p></div>
+  <div class="plan">
+    <div class="move"><span class="k">1</span><div><span class="tag t-rec" style="align-self:flex-start">→ TRAIN</span><h3>Rehearse end-games: play practice games that start at 12–10, 13–12 and 14–13.</h3><p class="muted">Why: 1 of 8 game/match points converted. Watch the 9 linked rallies with both players first.</p></div></div>
+    <div class="move"><span class="k">2</span><div><span class="tag t-rec" style="align-self:flex-start">→ TELL THE PAIR</span><h3>"A big lead is not finished. Keep the same pattern until 15."</h3><p class="muted">Why: leads of 7 (G1) and 3 with match points (G3) both shrank to level or worse.</p></div></div>
+    <div class="move"><span class="k">3</span><div><span class="tag t-rec" style="align-self:flex-start">→ NEXT MATCH</span><h3>Start every game as if it is 14–14: the first six points of game 2 decided it.</h3><p class="muted">Why: 0–6 start in game 2. Against Red in a rematch, expect a strong opening.</p></div></div>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="s-pend">
+  <div class="sec-head"><span class="eyebrow">04 · Arrives with the CV pipeline</span><h2 id="s-pend">Not in this sample yet</h2><p class="muted">Same report, once shots, players and the shuttle are tracked. Nothing below is guessed.</p></div>
+  <div class="grid2">
+    <div class="pend-card"><span class="tag t-pend" style="align-self:flex-start">◌ STAGE 2–3</span><h3>How the 14+ points were lost</h3><p class="note">Our errors vs their winners, rally length, last shot type, for each of the 8 points.</p></div>
+    <div class="pend-card"><span class="tag t-pend" style="align-self:flex-start">◌ STAGE 1–2</span><h3>Who they attacked</h3><p class="note">Share of Red's attacking shots aimed at T1 vs T2. Targeting alert if one player gets far more than half.</p></div>
+    <div class="pend-card"><span class="tag t-pend" style="align-self:flex-start">◌ STAGE 1–3</span><h3>Zones and formations</h3><p class="note">Where Red's points ended, front-back vs side-by-side, and which zones they could not cover.</p></div>
+    <div class="pend-card"><span class="tag t-pend" style="align-self:flex-start">◌ STAGE 3</span><h3>Strengths and weaknesses vs Red</h3><p class="note">Our winning and losing rally patterns against this pair, with counts and confidence.</p></div>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="s-check">
+  <div class="sec-head"><span class="eyebrow">05 · Scoreboard check</span><h2 id="s-check">Data quality</h2><p class="muted">Every point was rebuilt from the overlay and checked against the final score, as the checker will do in V1.</p></div>
+  <div class="tbl"><table>
+    <thead><tr><th>Game</th><th>Scoreboard final</th><th>Rebuilt</th><th>Points</th><th>Exact time</th><th>Two points between reads</th><th>Operator fixes</th><th>Hidden overlay</th><th>Agreement</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td class="num">15–12</td><td class="num">15–12</td><td class="num">25*</td><td class="num">22</td><td class="num">1 pair</td><td class="num">0</td><td class="num">1</td><td class="ok">Match</td></tr>
+      <tr><td>2</td><td class="num">6–15</td><td class="num">6–15</td><td class="num">21</td><td class="num">17</td><td class="num">1 pair</td><td class="num">0</td><td class="num">2</td><td class="ok">Match</td></tr>
+      <tr><td>3</td><td class="num">15–17</td><td class="num">15–17</td><td class="num">32</td><td class="num">28</td><td class="num">1 pair</td><td class="num">1</td><td class="num">2</td><td class="ok">Match</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">* The stream begins at 1–1, so the first two points of game 1 are missing. Points hidden behind a graphic (game ends, the interval at 8) are placed by the score that follows. One change (15–16 in game 3) was missed by the first detector pass and caught by the final-score check, which is the checker doing its job.</p>
+</section>
+
+<section class="sec" aria-labelledby="s-feas">
+  <div class="sec-head"><span class="eyebrow">06 · Video feasibility</span><h2 id="s-feas">Can V1 analyse this video?</h2><p class="muted">Yes, with known limits.</p></div>
+  <div class="tbl"><table>
+    <thead><tr><th>Check</th><th>Finding</th><th>Effect on V1</th></tr></thead>
+    <tbody>
+      <tr><td>Quality</td><td>720p, 30 fps is the best the stream offers</td><td>Usable. U11 shuttle speeds are lower than senior play, which helps at 30 fps.</td></tr>
+      <tr><td>Camera</td><td>One fixed camera, low behind the near baseline. No cuts or replays seen.</td><td>Good for tracking. Court mapping can use the far baseline, net posts and service lines.</td></tr>
+      <tr><td>Near court</td><td>Near baseline and back corners fall outside the frame.</td><td class="warn">Near rear-court landings can't be placed. Flag those zones as low confidence.</td></tr>
+      <tr><td>Shuttle</td><td>Clear white blob against the grey wall. High lifts leave the top of the frame.</td><td>Tracking works mid-rally; the tops of lifts and clears need trajectory fill-in.</td></tr>
+      <tr><td>Players</td><td>Teams differ by shirt colour. Partners wear identical shirts; names on backs are only sometimes readable.</td><td class="warn">Partner identity (T1 vs T2) is the main risk. Coach tags players at the start.</td></tr>
+      <tr><td>Ends</td><td>Sides swap after each game and at 8 in game 3.</td><td>Team-to-side mapping must follow the scoreboard, not court position.</td></tr>
+      <tr><td>Scoreboard</td><td>Readable overlay with game columns and a serve marker. Hidden at game ends and intervals; one operator fix.</td><td>Works as the checker. The final-result card gives a second check.</td></tr>
+      <tr><td>Clean frames</td><td>Empty court after the match (about 30:35).</td><td>Ideal frame for court calibration.</td></tr>
+      <tr><td>Consent</td><td>Players are under 11. Third-party stream.</td><td class="warn">Get organiser and parental consent before pilot use or golden-set annotation.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+</div>
+
+<script>
+(function(){
+  // Winner of each point, in order (T = Teal, R = Red). G1 starts at 1–1.
+  const games=[
+    {start:[1,1], seq:'RTTTRTTRRTTTTTTRRRTRTRRRT'},
+    {start:[0,0], seq:'RRRRRRTRRRRTRRTRRTTTR'},
+    {start:[0,0], seq:'RTRTTRRRRTRTRTRTRTTTTTRTTRRRTRRR'}
+  ];
+  const svg=document.getElementById('flow'), NS='http://www.w3.org/2000/svg';
+  const W=900,H=300,PADL=34,PADR=10,MID=150,U=11; // 11px per point of margin
+  const total=games.reduce((s,g)=>s+g.seq.length,0), gap=18;
+  const step=(W-PADL-PADR-gap*2)/total;
+  const el=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);svg.appendChild(e);return e;};
+  const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  function draw(){
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    const cUs=css('--us'), cThem=css('--them'), cLine=css('--line'), cMut=css('--muted'), cFg=css('--fg');
+    for(const m of [-10,-5,5,10]) { el('line',{x1:PADL,x2:W-PADR,y1:MID-m*U,y2:MID-m*U,stroke:cLine,'stroke-dasharray':'2 4'}); const t=el('text',{x:PADL-6,y:MID-m*U+4,'text-anchor':'end','font-size':10,fill:cMut,'font-family':'IBM Plex Mono,monospace'}); t.textContent=(m>0?'+':'')+m; }
+    el('line',{x1:PADL,x2:W-PADR,y1:MID,y2:MID,stroke:cMut});
+    let x=PADL;
+    games.forEach((g,gi)=>{
+      let [a,b]=g.start; const x0=x; let pts=[[x,MID-(a-b)*U]];
+      const missed=[];
+      for(const w of g.seq){
+        const gp = a>=14 && a>b; // Teal on game/match point (15-point games, cap 17)
+        if(gp && w==='R') missed.push([x,MID-(a-b)*U]);
+        if(w==='T')a++; else b++;
+        x+=step; pts.push([x,MID-(a-b)*U]);
+      }
+      // area fills above / below
+      const d='M'+pts.map(p=>p.join(',')).join(' L')+` L${x},${MID} L${x0},${MID} Z`;
+      const clipU=el('clipPath',{id:'cu'+gi}); const r1=document.createElementNS(NS,'rect'); r1.setAttribute('x',0);r1.setAttribute('y',0);r1.setAttribute('width',W);r1.setAttribute('height',MID); clipU.appendChild(r1);
+      const clipT=el('clipPath',{id:'ct'+gi}); const r2=document.createElementNS(NS,'rect'); r2.setAttribute('x',0);r2.setAttribute('y',MID);r2.setAttribute('width',W);r2.setAttribute('height',H-MID); clipT.appendChild(r2);
+      el('path',{d,fill:cUs,'fill-opacity':.22,'clip-path':`url(#cu${gi})`});
+      el('path',{d,fill:cThem,'fill-opacity':.22,'clip-path':`url(#ct${gi})`});
+      el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:cFg,'stroke-width':1.6,'stroke-linejoin':'round'});
+      for(const [mx,my] of missed) el('circle',{cx:mx,cy:my,r:4.5,fill:css('--surface'),stroke:css('--crit'),'stroke-width':2});
+      const fa=a,fb=b;
+      const lab=el('text',{x:(x0+x)/2,y:H-14,'text-anchor':'middle','font-size':12,fill:cFg,'font-family':'IBM Plex Mono,monospace','font-weight':600}); lab.textContent=`G${gi+1}  ${fa}–${fb}`;
+      if(gi<2){ x+=gap; el('line',{x1:x-gap/2,x2:x-gap/2,y1:14,y2:H-34,stroke:cLine}); }
+    });
+    const tu=el('text',{x:PADL+4,y:16,'font-size':11,fill:cUs,'font-family':'IBM Plex Mono,monospace'}); tu.textContent='Teal ahead';
+    const tr=el('text',{x:PADL+4,y:H-38,'font-size':11,fill:cThem,'font-family':'IBM Plex Mono,monospace'}); tr.textContent='Red ahead';
+  }
+  draw();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',draw);
+  new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+})();
+</script>
