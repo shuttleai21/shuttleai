@@ -10,7 +10,7 @@
 # into ~/shuttleAI/weights-staging/tracknetv3/
 set -euo pipefail
 
-HF_REPO="${HF_REPO:-shuttleai21/shuttleai-weights}"
+HF_REPO="${HF_REPO:-}"   # default: <your HF username>/shuttleai-weights
 STAGE="$HOME/shuttleAI/weights-staging"
 mkdir -p "$STAGE/rtmlib" "$STAGE/tracknetv3"
 
@@ -51,7 +51,12 @@ HF_REPO="$HF_REPO" STAGE="$STAGE" python - <<'PY'
 import os
 from huggingface_hub import HfApi
 api = HfApi()
-api.upload_folder(repo_id=os.environ["HF_REPO"], folder_path=os.environ["STAGE"],
+repo = os.environ.get("HF_REPO") or f"{api.whoami()['name']}/shuttleai-weights"
+# Public on purpose: all weights are MIT/Apache, and the RunPod build then needs no token.
+api.create_repo(repo, repo_type="model", private=False, exist_ok=True)
+print("Uploading to", repo)
+api.upload_folder(repo_id=repo, folder_path=os.environ["STAGE"],
                   ignore_patterns=[".venv/*"], commit_message="Mirror rtmlib + TrackNetV3 weights")
+print(f"Done: https://huggingface.co/{repo}  (Dockerfile HF_REPO must match this)")
 PY
-echo "Uploaded to https://huggingface.co/$HF_REPO"
+
