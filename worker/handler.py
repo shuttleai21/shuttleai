@@ -93,9 +93,18 @@ def handle(job: dict) -> dict:
         elif mode == "teaser":
             out = run_teaser(inp)
         else:
-            return {"error": f"mode {mode!r} is not built yet", "mode": mode}
+            out = {"error": "unknown_mode", "detail": f"mode {mode!r} is not built yet"}
     except media.FetchError as e:
-        return {"error": "fetch_failed", "detail": str(e), "mode": mode}
+        out = {"error": "fetch_failed", "detail": str(e)}
+    except Exception as e:  # noqa: BLE001 - log it, return a clean failure the API can show
+        import traceback
+        traceback.print_exc()
+        out = {"error": "internal", "detail": f"{type(e).__name__}: {e}"}
+    if "error" in out:
+        # RunPod's SDK marks any result with a top-level "error" key as FAILED and moves the
+        # message out of "output". Handled failures are results, so nest them.
+        err = out.pop("error")
+        out["failure"] = {"code": err, "detail": str(out.pop("detail", ""))[:500]}
     out["mode"] = mode
     out["elapsed_s"] = round(time.monotonic() - t0, 2)
     return out

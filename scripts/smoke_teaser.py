@@ -53,6 +53,8 @@ print(f" {st['status']} after {time.time() - t:.0f}s (delay {st.get('delayTime',
       f"exec {st.get('executionTime', 0) / 1000:.0f}s)")
 
 out = st.get("output") or {}
+if st.get("error"):
+    out["runpod_error"] = st["error"]
 dest = Path(__file__).resolve().parents[1] / "eval" / "smoke_teaser_report.json"
 dest.write_text(json.dumps(out, indent=1))
 print(f"4/4 saved {dest}")
@@ -61,4 +63,5 @@ if "report" in out:
     print("    games:", [(g["T"], g["O"]) for g in s["games"]], "winner:", s["winner"], "points:", len(s["points"]))
     print("    insights:", [i["title"] for i in out["report"]["insights"]])
 else:
-    print("    error:", out.get("error"), out.get("detail", "")[:300])
+    print("    failure:", out.get("failure"))
+    print("    runpod error:", str(out.get("runpod_error", ""))[:1500])

@@ -99,7 +99,7 @@ def test_webhook_delivers_result_and_checks_secret():
     jid = call(app, "POST", "/jobs", NEW)[1]["job_id"]
     r2.objects[_job_key(app, jid)] = 1000
     call(app, "POST", f"/jobs/{jid}/start", START)
-    done = {"id": "rp-1", "status": "COMPLETED", "output": {"error": "no_scoreboard", "detail": "x"}}
+    done = {"id": "rp-1", "status": "COMPLETED", "output": {"failure": {"code": "no_scoreboard", "detail": "x"}}}
     assert call(app, "POST", "/webhooks/runpod/wrong", done)[0] == 403
     assert call(app, "POST", "/webhooks/runpod/hook", done)[0] == 200
     j = call(app, "GET", f"/jobs/{jid}")[1]
@@ -136,3 +136,14 @@ def test_bad_finals_rejected():
 
 def _job_key(app, jid):
     return app.state.test_store.get(f"job:{jid}")["object_key"]
+
+
+def test_crash_reports_generic_failure():
+    app, r2, rp = make()
+    jid = call(app, "POST", "/jobs", NEW)[1]["job_id"]
+    r2.objects[_job_key(app, jid)] = 1000
+    call(app, "POST", f"/jobs/{jid}/start", START)
+    rp.state["rp-1"] = {"id": "rp-1", "status": "FAILED", "error": "Traceback ..."}
+    j = call(app, "GET", f"/jobs/{jid}")[1]
+    assert j["status"] == "failed" and j["error"]["code"] == "worker_failed"
+    assert "Traceback" not in json.dumps(j)  # internals never reach the user

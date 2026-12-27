@@ -40,8 +40,11 @@ def fetch(source: dict, workdir: Path, section_s: int | None = None) -> dict:
         path = next(workdir.glob("source.*"))
     elif kind == "url":  # presigned R2 URL from the upload flow
         path = workdir / "source.mp4"
-        with urllib.request.urlopen(ref, timeout=60) as r, open(path, "wb") as f:
-            shutil.copyfileobj(r, f, length=1 << 20)
+        try:
+            with urllib.request.urlopen(ref, timeout=60) as r, open(path, "wb") as f:
+                shutil.copyfileobj(r, f, length=1 << 20)
+        except OSError as e:  # URLError/HTTPError/timeouts: expired link, missing object, network
+            raise FetchError(f"download failed: {e}") from e
     elif kind == "file":  # local testing only
         path = Path(ref)
     else:

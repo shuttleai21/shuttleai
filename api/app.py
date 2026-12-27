@@ -202,9 +202,9 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
             if "report" in out:
                 job.update(status="teaser_ready", report=out["report"])
             else:
-                job.update(status="failed", error=_user_error(out))
-        elif s in ("FAILED", "CANCELLED", "TIMED_OUT"):
-            job.update(status="failed", error={"code": "worker_failed", "message": "Analysis failed. You were not charged."})
+                job.update(status="failed", error=_user_error((out.get("failure") or {}).get("code", "unknown")))
+        elif s in ("FAILED", "CANCELLED", "TIMED_OUT"):  # crashed or timed out (not a handled failure)
+            job.update(status="failed", error=_user_error("worker_failed"))
         return job
 
     async def get_job(req: Request):
@@ -259,8 +259,7 @@ def teaser_payload(job: dict, data: StartJob, get_url: str) -> dict:
             "coached": "T", "our_row": data.our_row, "user_finals": finals}
 
 
-def _user_error(out: dict) -> dict:
-    code = out.get("error", "unknown")
+def _user_error(code: str) -> dict:
     msg = {
         "no_scoreboard": "We couldn't find an on-screen scoreboard in this video, so the free preview "
                          "isn't available for it yet.",
