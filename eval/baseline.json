@@ -1,0 +1,26 @@
+{
+  "golden_version": "0.1-provisional",
+  "golden_status": "provisional: Claude-generated, not SME-reviewed",
+  "metrics": {
+    "score.finals_exact": 1.0,
+    "score.point_winner_acc": 1.0,
+    "score.point_time_within_2s": 1.0,
+    "score.points_golden": 78,
+    "score.points_predicted": 78
+  },
+  "slices": {
+    "score.point_winner_acc": {
+      "game1": 1.0,
+      "game2": 1.0,
+      "game3": 1.0
+    }
+  },
+  "not_labelled": [
+    "rallies.matched",
+    "court.reproj_px_ok",
+    "players.recall",
+    "shuttle.f1",
+    "hits.f1",
+    "hitter.acc"
+  ]
+}

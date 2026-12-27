@@ -1,0 +1,17 @@
+{
+ "dataset": "shuttleai-golden",
+ "version": "0.1-provisional",
+ "status": "claude-generated, not SME-reviewed \u2014 do not report accuracy against it as truth",
+ "taxonomy": "taxonomy.yaml@0.1",
+ "guidelines": "GUIDELINES.md@0.1",
+ "matches": [
+  {
+   "id": "tn-u11-bd-sf-2026",
+   "split": "eval",
+   "status": "partial"
+  }
+ ],
+ "pending_matches": [
+  "5 videos to be supplied (links needed)"
+ ]
+}

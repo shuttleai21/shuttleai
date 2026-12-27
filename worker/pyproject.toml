@@ -1,0 +1,16 @@
+[project]
+name = "shuttleai-worker"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["jsonschema>=4.21"]
+
+[project.optional-dependencies]
+cv = [
+  "numpy", "opencv-python-headless", "onnxruntime-gpu", "rtmlib", "supervision",
+  "rapidocr-onnxruntime", "scenedetect", "yt-dlp", "torch", "huggingface_hub", "runpod",
+]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

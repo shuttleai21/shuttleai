@@ -1,0 +1,80 @@
+{
+ "match_id": "tn-u11-bd-sf-2026",
+ "source": {
+  "platform": "youtube",
+  "video_id": "8Us-c0BX_ZQ",
+  "url": "https://www.youtube.com/watch?v=8Us-c0BX_ZQ",
+  "sha256": null,
+  "fps": 30,
+  "resolution": "1280x720",
+  "duration_s": 1861
+ },
+ "event": "TN State Mini (U11) Badminton Championship 2026",
+ "round": "SF",
+ "court": "Court 3",
+ "format": {
+  "discipline": "doubles",
+  "points_per_game": 15,
+  "cap": 17,
+  "games_to_win": 2
+ },
+ "teams": {
+  "T": {
+   "label": "Teal pair",
+   "players": [
+    "T1",
+    "T2"
+   ],
+   "shirt": "teal"
+  },
+  "O": {
+   "label": "Red pair",
+   "players": [
+    "O1",
+    "O2"
+   ],
+   "shirt": "red"
+  }
+ },
+ "coached_team": "T",
+ "coached_team_note": "assumption until a coach confirms",
+ "coverage": {
+  "joined_at_score": "1–1",
+  "note": "stream starts after two points of game 1"
+ },
+ "final": [
+  {
+   "game": 1,
+   "T": 15,
+   "O": 12
+  },
+  {
+   "game": 2,
+   "T": 6,
+   "O": 15
+  },
+  {
+   "game": 3,
+   "T": 15,
+   "O": 17
+  }
+ ],
+ "winner": "O",
+ "camera": {
+  "type": "fixed",
+  "position": "low, behind near baseline",
+  "near_baseline_visible": false,
+  "clean_court_frame_t": 1835
+ },
+ "consent": {
+  "organiser": "pending",
+  "parents": "pending"
+ },
+ "label_source": "claude",
+ "review_status": "needs_sme",
+ "flags": [
+  "sha256 pending: needs the locally downloaded file",
+  "coached_team unconfirmed",
+  "consent pending (minors)"
+ ]
+}

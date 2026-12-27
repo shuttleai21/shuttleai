@@ -1,0 +1,11 @@
+version: 0.1
+teams: [T, O]            # T = coached, O = opponent
+players: [T1, T2, O1, O2]
+end_reason: [winner, net, out, fault, let]
+shot_type: [serve_short, serve_long, clear, smash, drop, net_shot, net_kill, push, drive, lift, block, other]
+fh_bh: [forehand, backhand, overhead, unknown]
+direction: [straight, cross, body]
+zone: [front_left, front_centre, front_right, mid_left, mid_centre, mid_right, rear_left, rear_centre, rear_right]   # from that half's own baseline view
+certainty: [sure, unsure]
+label_source: [claude, pipeline, sme]
+review_status: [needs_sme, sme_confirmed, sme_corrected, rejected]
