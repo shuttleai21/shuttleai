@@ -1,0 +1,78 @@
+"""RunPod Serverless entry point.
+
+Modes (input.mode):
+  health  - GPU, CUDA providers, ffmpeg, baked model files. Costs ~1-2 s.
+  probe   - fetch source (optionally first N seconds), ffprobe, quality gate.
+            {"mode":"probe","source":{"kind":"youtube","ref":"8Us-c0BX_ZQ"},"section_s":120}
+            This doubles as the YouTube-download gate test from a datacenter IP.
+  teaser / full - not built yet; return a clear error instead of a fake report.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from shuttleai import media
+
+MODELS = Path(os.environ.get("SHUTTLEAI_MODELS", "/models"))
+
+
+def health() -> dict:
+    info: dict = {}
+    try:
+        import torch
+        info["torch"] = torch.__version__
+        info["cuda"] = torch.cuda.is_available()
+        info["gpu"] = torch.cuda.get_device_name(0) if info["cuda"] else None
+    except Exception as e:  # noqa: BLE001
+        info["cuda"], info["torch_error"] = False, repr(e)
+    try:
+        import onnxruntime as ort
+        info["ort"] = ort.__version__
+        info["ort_providers"] = ort.get_available_providers()
+    except Exception as e:  # noqa: BLE001
+        info["ort_providers"], info["ort_error"] = [], repr(e)
+    ff = shutil.which("ffmpeg")
+    info["ffmpeg"] = subprocess.run([ff, "-version"], capture_output=True, text=True).stdout.split("\n")[0] if ff else None
+    info["yt_dlp"] = subprocess.run(["yt-dlp", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("yt-dlp") else None
+    info["models"] = sorted(
+        {str(p.relative_to(MODELS)): p.stat().st_size for p in MODELS.rglob("*") if p.is_file()}.items()
+    ) if MODELS.exists() else []
+    info["ok"] = bool(info["cuda"] and "CUDAExecutionProvider" in info["ort_providers"] and info["models"] and info["ffmpeg"])
+    return info
+
+
+def probe(inp: dict) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        got = media.fetch(inp["source"], Path(tmp), section_s=inp.get("section_s"))
+        meta = media.probe(got["path"])
+        gate = media.quality_gate(got["path"], meta)
+    return {"fetch": {k: got[k] for k in ("seconds", "bytes")}, "meta": meta, "quality": gate}
+
+
+def handle(job: dict) -> dict:
+    inp = job.get("input") or {}
+    mode = inp.get("mode", "health")
+    t0 = time.monotonic()
+    try:
+        if mode == "health":
+            out = health()
+        elif mode == "probe":
+            out = probe(inp)
+        else:
+            return {"error": f"mode {mode!r} is not built yet", "mode": mode}
+    except media.FetchError as e:
+        return {"error": "fetch_failed", "detail": str(e), "mode": mode}
+    out["mode"] = mode
+    out["elapsed_s"] = round(time.monotonic() - t0, 2)
+    return out
+
+
+if __name__ == "__main__":
+    import runpod
+
+    runpod.serverless.start({"handler": handle})

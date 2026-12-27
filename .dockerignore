@@ -1,0 +1,11 @@
+.git
+node_modules
+dist
+web
+samples
+golden
+eval
+**/__pycache__
+**/.pytest_cache
+*.mp4
+.env*

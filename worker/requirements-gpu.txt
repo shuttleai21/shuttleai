@@ -1,0 +1,10 @@
+# Runtime deps for the RunPod image. torch comes from the base image (2.4.1 / CUDA 12.4 / cuDNN 9).
+runpod>=1.7
+jsonschema>=4.21
+numpy<2
+opencv-python-headless>=4.10,<4.11
+onnxruntime-gpu>=1.19
+rtmlib>=0.0.13
+supervision>=0.22
+yt-dlp>=2024.12.13
+huggingface_hub>=0.24
