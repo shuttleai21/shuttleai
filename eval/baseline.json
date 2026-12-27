@@ -1,18 +1,20 @@
 {
-  "golden_version": "0.1-provisional",
+  "golden_version": "0.2-provisional",
   "golden_status": "provisional: Claude-generated, not SME-reviewed",
+  "predictor": "scoreboard_reader (cached readings)",
   "metrics": {
-    "score.finals_exact": 1.0,
-    "score.point_winner_acc": 1.0,
-    "score.point_time_within_2s": 1.0,
+    "score.finals_exact": 0.6666666666666666,
+    "score.finals_exact_visible": 1.0,
+    "score.point_winner_acc": 0.9871794871794872,
+    "score.point_time_within_2s": 0.9863013698630136,
     "score.points_golden": 78,
-    "score.points_predicted": 78
+    "score.points_predicted": 77
   },
   "slices": {
     "score.point_winner_acc": {
       "game1": 1.0,
       "game2": 1.0,
-      "game3": 1.0
+      "game3": 0.96875
     }
   },
   "not_labelled": [

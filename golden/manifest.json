@@ -1,7 +1,7 @@
 {
  "dataset": "shuttleai-golden",
- "version": "0.1-provisional",
- "status": "claude-generated, not SME-reviewed \u2014 do not report accuracy against it as truth",
+ "version": "0.2-provisional",
+ "status": "claude-generated, not SME-reviewed — do not report accuracy against it as truth",
  "taxonomy": "taxonomy.yaml@0.1",
  "guidelines": "GUIDELINES.md@0.1",
  "matches": [
@@ -13,5 +13,12 @@
  ],
  "pending_matches": [
   "5 videos to be supplied (links needed)"
+ ],
+ "changelog": [
+  {
+   "version": "0.2-provisional",
+   "date": "2026-12-28",
+   "change": "5 point labels corrected after frame-by-frame check (see REVIEW_FLAGS.md)"
+  }
  ]
 }

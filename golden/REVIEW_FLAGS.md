@@ -1,4 +1,4 @@
-# Golden set v0.1 — provisional (Claude-generated) · review flags
+# Golden set v0.2 — provisional (Claude-generated) · review flags
 
 Status key: ✅ filled by Claude (needs SME confirm) · 🟡 partial / low confidence · ⬜ not yet labelled
 
@@ -25,3 +25,16 @@ Status key: ✅ filled by Claude (needs SME confirm) · 🟡 partial / low confi
 | 4 | Senior / faster play at 30 fps | Shuttle blur limits | ⬜ link pending |
 | 5 | Phone video, no scoreboard (casual tier) | Rally detection without overlay | ⬜ link pending |
 Each new match gets the same item list as above.
+
+## v0.2 corrections (2026-12-28)
+Found when the scoreboard reader disagreed with v0.1; each was settled by viewing the video
+frames directly (not by trusting the reader), so the reader is not grading itself.
+| Point | v0.1 | v0.2 | Frame evidence |
+|---|---|---|---|
+| Game 1, idx 19 | 13–8 (T) @407, order assumed | **12–9 (O) @392** | 400 s shows 12–9 |
+| Game 1, idx 20 | 13–9 (O) @407 | **13–9 (T) @406** | follows from the above |
+| Game 2, 1–9 | @849 | **@830** | 828 s shows 1–8, 831 s shows 1–9 |
+| Game 3, 9–10 | @1557 | **@1540** | 1539 s shows 8–10, 1541 s shows 9–10 |
+| Game 3, 15–16 | @1760 | **@1754** | 1753 s shows 15–15, 1755 s shows 15–16 |
+Still open for SME: game 3 final point (15–17) is never on the overlay in this video
+(hidden from 1803 s); the result comes from the tournament record.

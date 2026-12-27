@@ -5,7 +5,12 @@ Modes (input.mode):
   probe   - fetch source (optionally first N seconds), ffprobe, quality gate.
             {"mode":"probe","source":{"kind":"youtube","ref":"8Us-c0BX_ZQ"},"section_s":120}
             This doubles as the YouTube-download gate test from a datacenter IP.
-  teaser / full - not built yet; return a clear error instead of a fake report.
+  teaser  - fetch, quality gate, scoreboard reader -> {"report": <validated teaser document>}.
+            CPU only (~70 s for a 31-min 720p match).
+            {"mode":"teaser","job_id":"...","source":{"kind":"url","ref":"<presigned GET>"},
+             "object_key":"uploads/...","format":{...},"teams":{...},"coached":"T",
+             "our_row":"top","user_finals":{"3":{"T":15,"O":17}}}
+  full    - not built yet; returns a clear error instead of a fake report.
 """
 from __future__ import annotations
 
@@ -16,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from shuttleai import media
+from shuttleai import media, teaser
 
 MODELS = Path(os.environ.get("SHUTTLEAI_MODELS", "/models"))
 
@@ -58,6 +63,24 @@ def probe(inp: dict) -> dict:
     return {"fetch": {k: got[k] for k in ("seconds", "bytes")}, "meta": meta, "quality": gate}
 
 
+def run_teaser(inp: dict) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        got = media.fetch(inp["source"], Path(tmp))
+        meta = media.probe(got["path"])
+        gate = media.quality_gate(got["path"], meta)
+        if not gate["pass"]:
+            return {"error": "quality_gate", "quality": gate, "meta": meta}
+        checks = [{"id": c["id"], "status": {"ok": "pass"}.get(c["status"], c["status"]), "note": str(c["value"])}
+                  for c in gate["checks"]]
+        source = {"kind": "upload", "ref": inp.get("object_key") or "upload", "duration_s": meta["duration_s"],
+                  "fps": meta["fps"], "width": meta["width"], "height": meta["height"]}
+        finals = {int(k): v for k, v in (inp.get("user_finals") or {}).items()} or None
+        doc = teaser.run_teaser(video_path=got["path"], job_id=inp["job_id"], source=source, fmt=inp["format"],
+                                teams=inp["teams"], coached=inp.get("coached", "T"), our_row=inp.get("our_row", "top"),
+                                user_finals=finals, quality_checks=checks, meta=meta)
+    return doc if "error" in doc else {"report": doc}
+
+
 def handle(job: dict) -> dict:
     inp = job.get("input") or {}
     mode = inp.get("mode", "health")
@@ -67,6 +90,8 @@ def handle(job: dict) -> dict:
             out = health()
         elif mode == "probe":
             out = probe(inp)
+        elif mode == "teaser":
+            out = run_teaser(inp)
         else:
             return {"error": f"mode {mode!r} is not built yet", "mode": mode}
     except media.FetchError as e:

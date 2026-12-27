@@ -46,17 +46,20 @@
   {
    "game": 1,
    "T": 15,
-   "O": 12
+   "O": 12,
+   "seen_on_overlay": true
   },
   {
    "game": 2,
    "T": 6,
-   "O": 15
+   "O": 15,
+   "seen_on_overlay": true
   },
   {
    "game": 3,
    "T": 15,
-   "O": 17
+   "O": 17,
+   "seen_on_overlay": false
   }
  ],
  "winner": "O",

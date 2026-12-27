@@ -71,21 +71,24 @@ def quality_gate(path: str, meta: dict, samples: int = 24) -> dict:
     import cv2
     import numpy as np
 
-    cap = cv2.VideoCapture(path)
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    # Decode with ffmpeg, not OpenCV: OpenCV's bundled decoder cannot read AV1
+    # (what YouTube Studio and many phones now produce).
     bright, sharp, prev, motion = [], [], None, []
+    dur = meta["duration_s"] or 1
     for i in range(samples):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(n * (i + 0.5) / samples))
-        ok, frame = cap.read()
-        if not ok:
+        t = dur * (i + 0.5) / samples
+        raw = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1",
+             "-vf", "scale=320:180", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            capture_output=True).stdout
+        if len(raw) != 320 * 180:
             continue
-        g = cv2.cvtColor(cv2.resize(frame, (320, 180)), cv2.COLOR_BGR2GRAY)
+        g = np.frombuffer(raw, np.uint8).reshape(180, 320)
         bright.append(float(g.mean()))
         sharp.append(float(cv2.Laplacian(g, cv2.CV_64F).var()))
         if prev is not None:
             motion.append(float(np.abs(g.astype(np.int16) - prev).mean()))
         prev = g.astype(np.int16)
-    cap.release()
     if not bright:
         return {"pass": False, "checks": [{"id": "decode", "status": "fail", "value": 0}]}
 
