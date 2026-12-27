@@ -1,6 +1,7 @@
 # shuttleAI analysis worker for RunPod Serverless.
-# Build context = repo root:  docker build -f worker/Dockerfile .
-FROM pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime
+# Build context = repo root:  docker build .
+# torch 2.7 + CUDA 12.8: needed for Blackwell (sm_120) GPUs RunPod may assign; still runs on Ampere/Ada.
+FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 RUN apt-get update \

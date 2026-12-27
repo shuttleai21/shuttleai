@@ -28,8 +28,12 @@ def health() -> dict:
         info["torch"] = torch.__version__
         info["cuda"] = torch.cuda.is_available()
         info["gpu"] = torch.cuda.get_device_name(0) if info["cuda"] else None
+        if info["cuda"]:
+            # is_available() can be True on a GPU this torch build has no kernels for; run one.
+            info["torch_kernel_ok"] = float((torch.ones(4, device="cuda") * 2).sum()) == 8.0
+            info["compute_capability"] = ".".join(map(str, torch.cuda.get_device_capability(0)))
     except Exception as e:  # noqa: BLE001
-        info["cuda"], info["torch_error"] = False, repr(e)
+        info["cuda"], info["torch_kernel_ok"], info["torch_error"] = info.get("cuda", False), False, repr(e)
     try:
         import onnxruntime as ort
         info["ort"] = ort.__version__
@@ -42,7 +46,7 @@ def health() -> dict:
     info["models"] = sorted(
         {str(p.relative_to(MODELS)): p.stat().st_size for p in MODELS.rglob("*") if p.is_file()}.items()
     ) if MODELS.exists() else []
-    info["ok"] = bool(info["cuda"] and "CUDAExecutionProvider" in info["ort_providers"] and info["models"] and info["ffmpeg"])
+    info["ok"] = bool(info["cuda"] and info.get("torch_kernel_ok") and "CUDAExecutionProvider" in info["ort_providers"] and info["models"] and info["ffmpeg"])
     return info
 
 

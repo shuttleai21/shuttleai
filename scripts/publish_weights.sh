@@ -47,7 +47,7 @@ Openly licensed third-party weights, mirrored unchanged for reproducible builds.
 - tracknetv3/: TrackNetV3 + InpaintNet checkpoints (MIT, qaz812345/TrackNetV3)
 MD
 
-( cd "$STAGE" && find rtmlib tracknetv3 -type f | sort | xargs shasum -a 256 > MANIFEST.sha256 )
+( cd "$STAGE" && find rtmlib tracknetv3 -type f ! -name .DS_Store | sort | xargs shasum -a 256 > MANIFEST.sha256 )
 cat "$STAGE/MANIFEST.sha256"
 
 # Interactive login: paste a WRITE token from huggingface.co/settings/tokens here,
@@ -65,7 +65,7 @@ repo = os.environ.get("HF_REPO") or f"{api.whoami()['name']}/shuttleai-weights"
 api.create_repo(repo, repo_type="model", private=False, exist_ok=True)
 print("Uploading to", repo)
 api.upload_folder(repo_id=repo, folder_path=os.environ["STAGE"],
-                  ignore_patterns=[".venv/*"], commit_message="Mirror rtmlib + TrackNetV3 weights")
+                  ignore_patterns=[".venv/*", "**/.DS_Store", ".DS_Store"], commit_message="Mirror rtmlib + TrackNetV3 weights")
 print(f"Done: https://huggingface.co/{repo}  (Dockerfile HF_REPO must match this)")
 PY
 
