@@ -32,9 +32,18 @@ find "$HOME/.cache/rtmlib" -name '*.onnx' -exec cp {} "$STAGE/rtmlib/" \;
 ls "$STAGE/rtmlib"/*.onnx >/dev/null
 
 cat > "$STAGE/README.md" <<'MD'
+---
+license: mit
+tags:
+- badminton
+- shuttlecock-tracking
+- pose-estimation
+- onnx
+library_name: onnxruntime
+---
 # shuttleAI model weights (mirror)
 Openly licensed third-party weights, mirrored unchanged for reproducible builds.
-- rtmlib/: YOLOX + RTMPose ONNX exports from OpenMMLab via rtmlib (Apache-2.0)
+- rtmlib/: YOLOX + RTMPose ONNX exports from OpenMMLab via rtmlib (Apache-2.0; repo-level tag says MIT for the TrackNetV3 files)
 - tracknetv3/: TrackNetV3 + InpaintNet checkpoints (MIT, qaz812345/TrackNetV3)
 MD
 
