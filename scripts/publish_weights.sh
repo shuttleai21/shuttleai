@@ -43,14 +43,14 @@ cat "$STAGE/MANIFEST.sha256"
 
 # Interactive login: paste a WRITE token from huggingface.co/settings/tokens here,
 # in Terminal only. It is stored in your HF cache, not in the repo.
+# Login runs with the terminal as stdin (a heredoc would feed it EOF and abort).
+python -c "from huggingface_hub import HfApi, login
+try: HfApi().whoami()
+except Exception: login(add_to_git_credential=False)" </dev/tty
 HF_REPO="$HF_REPO" STAGE="$STAGE" python - <<'PY'
 import os
-from huggingface_hub import HfApi, login
+from huggingface_hub import HfApi
 api = HfApi()
-try:
-    api.whoami()
-except Exception:
-    login()  # prompts for the token in Terminal
 api.upload_folder(repo_id=os.environ["HF_REPO"], folder_path=os.environ["STAGE"],
                   ignore_patterns=[".venv/*"], commit_message="Mirror rtmlib + TrackNetV3 weights")
 PY
