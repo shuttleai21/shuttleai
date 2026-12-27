@@ -16,7 +16,7 @@ RUN pip install -r /tmp/requirements-gpu.txt \
 
 # Model weights, baked in so cold starts never download. Public HF repo (all
 # weights are MIT/Apache); pin WEIGHTS_REV to a commit hash once stable.
-ARG HF_REPO=shuttleai21/shuttleai-weights
+ARG HF_REPO=Karthikinnovate17/shuttleai-weights
 ARG WEIGHTS_REV=main
 ENV HF_REPO=$HF_REPO WEIGHTS_REV=$WEIGHTS_REV
 RUN python -c "import os; from huggingface_hub import snapshot_download as d; d(os.environ['HF_REPO'], revision=os.environ['WEIGHTS_REV'], local_dir='/models')" \
