@@ -1,5 +1,6 @@
 import { h, $, api, putFile, mb, mmss } from "./lib.js";
 import { renderTeaser } from "./teaser.js";
+import { renderFull } from "./full.js";
 import { Progress, resetProgress } from "./progress.js";
 
 const app = $("#app");
@@ -23,7 +24,7 @@ route();
 // ---------------- upload ----------------
 
 function uploadPage() {
-  const st = { file: null, discipline: "doubles", format: "21", ourRow: null, finals: {}, consent: false, token: null, duration: 0 };
+  const st = { file: null, discipline: "doubles", format: "21", ourRow: null, finals: {}, consent: false, token: null, duration: 0, tap: null };
   app.replaceChildren();
 
   const err = h("div", { class: "err hidden", role: "alert" });
@@ -41,7 +42,17 @@ function uploadPage() {
     h("div", { class: "label" }, "WHICH SCOREBOARD ROW IS YOUR TEAM?"),
     h("div", { class: "frame-pick" }, canvas),
     h("div", { class: "row" }, rowSeg.el, h("button", { class: "btn", type: "button", onclick: () => grabFrame(true) }, "Show another frame")),
+    h("div", { class: "hint" }, "Then tap one of your players in the picture — it tells the full report which shirts are yours."),
     h("div", { class: "hint" }, "We read the score from the on-screen scoreboard. No scoreboard? The free preview can't run on this video yet."));
+  canvas.addEventListener("click", (e) => {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (canvas.width / r.width), y = (e.clientY - r.top) * (canvas.height / r.height);
+    st.tap = { t: probe ? probe.currentTime : 0, x, y };
+    drawFrame();
+    const g = canvas.getContext("2d");
+    g.strokeStyle = "#6aabf7"; g.lineWidth = Math.max(3, canvas.width / 300);
+    g.beginPath(); g.arc(x, y, canvas.width / 40, 0, 7); g.stroke();
+  });
 
   const fmtSelect = h("select", { onchange: (e) => { st.format = e.target.value; buildFinals(); } },
     Object.entries(FORMATS).map(([k, f]) => h("option", { value: k }, f.label)));
@@ -125,10 +136,10 @@ function uploadPage() {
         probe.currentTime = probe.duration * 0.33;
       });
       probe.addEventListener("seeked", () => {
-        const c = canvas.getContext("2d");
         canvas.width = probe.videoWidth || 640;
         canvas.height = probe.videoHeight || 360;
-        c.drawImage(probe, 0, 0, canvas.width, canvas.height);
+        st.tap = null; // a new frame needs a new tap
+        drawFrame();
         framePick.classList.remove("hidden");
       });
       probe.addEventListener("error", () => {
@@ -138,6 +149,10 @@ function uploadPage() {
     } else if (another && probe.duration) {
       probe.currentTime = probe.duration * (0.1 + Math.random() * 0.8);
     }
+  }
+
+  function drawFrame() {
+    if (probe && probe.readyState >= 2) canvas.getContext("2d").drawImage(probe, 0, 0, canvas.width, canvas.height);
   }
 
   function showErr(msg) { err.textContent = msg; err.classList.remove("hidden"); }
@@ -163,6 +178,7 @@ function uploadPage() {
         ours: { label: ours.value.trim() || "Our team", colour: "" },
         theirs: { label: theirs.value.trim() || "Opponent", colour: "" },
         our_row: st.ourRow,
+        our_tap: st.tap ? { t: Math.round(st.tap.t * 100) / 100, x: Math.round(st.tap.x), y: Math.round(st.tap.y) } : null,
         user_finals: Object.keys(st.finals).length ? st.finals : null } });
       prog.set("queued");
       prog.stop();
@@ -232,7 +248,18 @@ async function jobPage(id) {
   }
 }
 
+function showFull(id, job) {
+  const doc = job.full_report;
+  const overlayUrl = `${window.SHUTTLEAI.API_URL.replace(/\/$/, "")}/jobs/${id}/overlay`;
+  app.replaceChildren(...renderTeaser(doc, { file: session.file, jobId: id }).slice(0, 1),
+    h("div", { class: "eyebrow" }, "Full Coach Report"),
+    ...renderFull(doc, { file: session.file, overlayUrl: doc.overlay ? overlayUrl : null }),
+    ...renderTeaser(doc, { file: session.file, jobId: id }).slice(1));
+  window.scrollTo(0, 0);
+}
+
 function showTeaser(id, job) {
+  if (job.full_status === "ready" && job.full_report) return showFull(id, job);
   const unlockBox = h("div", { class: "col" });
   app.replaceChildren(...renderTeaser(job.report, { file: session.file, jobId: id, unlock: () => unlockBox }));
   window.scrollTo(0, 0);
@@ -275,7 +302,7 @@ async function followFull(id, box) {
     const t = mmss((Date.now() - started) / 1000);
     if (job.full_status === "queued") line.textContent = `Waiting for a GPU worker · ${t}`;
     else if (job.full_status === "running") line.textContent = `Tracking players and shuttle · ${t}`;
-    else if (job.full_status === "ready") { box.replaceChildren(h("div", { class: "note" }, "Full report ready.")); return; }
+    else if (job.full_status === "ready") return showFull(id, job);
     else return renderUnlock(id, job, box); // unavailable / failed: show why, coupon was refunded
     await sleep(4000);
   }

@@ -130,3 +130,17 @@ ul.locked li::before { content: "🔒"; filter: grayscale(1); opacity: .7; }
   details.fold > summary::after { content: ""; }
   .spark .us, .chart .us { stroke: #1f6fd1; }
 }
+
+/* full report */
+.overlay-wrap { position: relative; } .overlay-wrap video { display: block; }
+.overlay-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.rallies { display: flex; flex-direction: column; gap: 3px; max-height: 320px; overflow: auto; }
+.rally { display: grid; grid-template-columns: 28px 1fr 24px; gap: 8px; align-items: center; background: none; border: 0; color: var(--fg); padding: 2px 0; cursor: pointer; text-align: left; }
+.rally.ex { opacity: .45; } .rbar { height: 10px; background: var(--bg-sunk); border-radius: 3px; overflow: hidden; } .rbar i { display: block; height: 100%; }
+.pcards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; } .pcard { border: 1px solid var(--line-2); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+table.h2h { width: 100%; border-collapse: collapse; text-align: center; } .h2h th, .h2h td { padding: 6px; border-bottom: 1px solid var(--line); } .h2h td:first-child, .h2h td:last-child { font-size: 18px; }
+svg.court { width: 100%; max-width: 260px; display: block; margin: 8px auto 0; } .court .cf { fill: #1c2a3a; } .court .cl { stroke: #c3c9d0; stroke-width: 1; } .court .net { stroke: #fff; stroke-width: 2; stroke-dasharray: 4 3; }
+.mix { display: flex; height: 22px; border-radius: 4px; overflow: hidden; font: 10px var(--mono); }
+.mix i { display: flex; align-items: center; justify-content: center; font-style: normal; color: #0f1113; overflow: hidden; white-space: nowrap; }
+.k-serve { background: #9aa3ad; } .k-net { background: #3fcf9a; } .k-lift { background: #c3a8f5; } .k-overhead { background: #6aabf7; } .k-smash { background: #e5484d; } .k-drive { background: #eba24e; } .k-other { background: #454b52; }
+.plan-item { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 10px; }

@@ -68,7 +68,7 @@ def make(**kw):
 NEW = {"filename": "m.mp4", "size_bytes": 1000, "content_type": "video/mp4", "consent": True}
 START = {"format": {"discipline": "doubles", "points_per_game": 15, "cap": 17, "games_to_win": 2},
          "ours": {"label": "Teal pair", "colour": "teal"}, "theirs": {"label": "Red pair", "colour": "red"},
-         "our_row": "top", "user_finals": {"3": {"ours": 15, "theirs": 17}}}
+         "our_row": "top", "user_finals": {"3": {"ours": 15, "theirs": 17}}, "our_tap": {"t": 400.0, "x": 640, "y": 330}}
 
 
 def test_full_teaser_flow_with_polling():
@@ -85,6 +85,7 @@ def test_full_teaser_flow_with_polling():
     assert payload["mode"] == "teaser" and payload["source"]["ref"].startswith("https://r2.test/GET/")
     assert payload["teams"]["T"]["players"] == [{"id": "T1", "label": "T1"}, {"id": "T2", "label": "T2"}]
     assert payload["user_finals"] == {"3": {"T": 15, "O": 17}}
+    assert payload["our_tap"] == {"t": 400.0, "x": 640.0, "y": 330.0}
     assert hook == "https://api.test/webhooks/runpod/hook"
     assert call(app, "POST", f"/jobs/{jid}/start", START)[0] == 200  # idempotent, no second run
     assert len(rp.submitted) == 1
@@ -174,6 +175,9 @@ def test_coupon_unlock_runs_full_with_same_params():
     j = call(app, "GET", f"/jobs/{jid}")[1]
     assert j["full_status"] == "ready" and j["full_report"]["job"]["stage"] == "full"
     assert "coupon" not in j  # the code itself never comes back
+    assert full["overlay_put_url"].startswith(f"https://r2.test/PUT/overlays/{jid}.json")
+    st, _ = call(app, "GET", f"/jobs/{jid}/overlay")
+    assert st == 307
 
 
 def test_coupon_cap_and_refund_when_full_not_available():
@@ -190,6 +194,14 @@ def test_coupon_cap_and_refund_when_full_not_available():
     app2_job = a
     rp.state["rp-3"] = {"id": "rp-3", "status": "IN_PROGRESS"}
     assert call(app, "GET", f"/jobs/{app2_job}")[1]["full_status"] == "running"
+
+
+def test_overlay_hidden_until_full_ready():
+    app, r2, rp = make(coupons={"Z": 1})
+    jid = _ready_job(app, r2, rp)
+    assert call(app, "GET", f"/jobs/{jid}/overlay")[0] == 404
+    call(app, "POST", f"/jobs/{jid}/unlock", {"coupon": "Z"})
+    assert call(app, "GET", f"/jobs/{jid}/overlay")[0] == 404
 
 
 def test_coupon_needs_ready_teaser_and_limits_guessing():

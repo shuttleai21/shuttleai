@@ -316,3 +316,11 @@ def draw(img: np.ndarray, fit_: CourtFit, colour=(0, 255, 255)) -> np.ndarray:
     a, b = fit_.to_image([(0, NET_Y), (W_D, NET_Y)])
     cv2.line(out, tuple(np.int32(a)), tuple(np.int32(b)), (0, 0, 255), 1, cv2.LINE_AA)
     return out
+
+
+def view_agreement(frame: np.ndarray, fit_: CourtFit, mask_d_cache: dict | None = None) -> float:
+    """How well this frame's paint matches the fitted court (0..1): share of the projected
+    crosswise + centre lines that land on paint. Drops when the broadcast cuts away, zooms,
+    or shrinks the picture for an advert. Players hide some paint, so ~0.4+ is normal play."""
+    m = cv2.dilate(line_mask(frame), np.ones((5, 5), np.uint8))
+    return _score(fit_.H, m, m.shape)

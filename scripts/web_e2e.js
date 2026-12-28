@@ -4,6 +4,10 @@ const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '..'), WEB = path.join(ROOT, 'web'), OUT = path.join(ROOT, 'eval', 'web_e2e');
 fs.mkdirSync(OUT, { recursive: true });
 const REPORT = JSON.parse(fs.readFileSync(path.join(ROOT, 'eval', 'fixtures', 'u11_teaser.json')));
+// FULL=1: the coupon unlocks a finished full report (fixture: 60 s of game 1, times relative to the clip)
+const FULL = process.env.FULL === '1';
+const FULL_DOC = FULL ? JSON.parse(fs.readFileSync(path.join(ROOT, 'eval', 'fixtures', 'u11_full_380.json'))) : null;
+const OVERLAY = FULL ? fs.readFileSync(path.join(ROOT, 'eval', 'fixtures', 'u11_overlay_380.json')) : null;
 // Serve with the production Content-Security-Policy from render.yaml so the test catches CSP breakage.
 const CSP = (fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8').match(/Content-Security-Policy\n\s*value: "([^"]+)"/) || [])[1];
 if (!CSP) throw new Error('CSP not found in render.yaml');
@@ -33,8 +37,9 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
       unlocked = true; return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'abc123', status: 'teaser_ready', full_status: 'queued' }) });
     }
     if (u.pathname === '/jobs/abc123' && unlocked) { fullPolls++;
-      const st = fullPolls < 2 ? { full_status: 'running' } : { full_status: 'unavailable', full_error: { code: 'unknown_mode', message: "The full report is still in development. Your coupon wasn't used; try again once it's live." } };
+      const st = fullPolls < 2 ? { full_status: 'running' } : FULL ? { full_status: 'ready', full_report: FULL_DOC } : { full_status: 'unavailable', full_error: { code: 'unknown_mode', message: "The full report is still in development. Your coupon wasn't used; try again once it's live." } };
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'abc123', status: 'teaser_ready', report: REPORT, ...st }) }); }
+    if (u.pathname === '/jobs/abc123/overlay') return route.fulfill({ contentType: 'application/json', body: OVERLAY || '{}' });
     if (u.pathname === '/jobs/abc123') { polls++;
       const st = polls < 2 ? { id: 'abc123', status: 'queued' } : polls < 4 ? { id: 'abc123', status: 'running' }
         : { id: 'abc123', status: 'teaser_ready', report: REPORT };
@@ -48,6 +53,8 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   await page.waitForSelector('.frame-pick canvas', { state: 'visible', timeout: 20000 }).catch(() => errors.push('frame preview not shown'));
   await page.waitForTimeout(1500);
   await page.click('text=Top row');
+  const cbox = await page.locator('.frame-pick canvas').boundingBox();
+  await page.mouse.click(cbox.x + cbox.width * 0.45, cbox.y + cbox.height * 0.5);  // tap one of "our" players
   await page.fill('input[aria-label="Game 3 our score"]', '15'); await page.fill('input[aria-label="Game 3 their score"]', '17');
   await page.selectOption('select', '15');
   await page.fill('input[aria-label="Game 3 our score"]', '15'); await page.fill('input[aria-label="Game 3 their score"]', '17');
@@ -76,11 +83,23 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   await page.fill('input[aria-label="Coupon code"]', 'wrong'); await page.click('button:has-text("Unlock")');
   await page.waitForSelector('.err:has-text("isn\'t valid")', { timeout: 5000 });
   await page.fill('input[aria-label="Coupon code"]', 'tester'); await page.click('button:has-text("Unlock")');
+  if (FULL) {
+    await page.waitForSelector('text=Full Coach Report', { timeout: 20000 });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => { const v = document.querySelector('.overlay-wrap video'); v.currentTime = 19.5; });
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: OUT + '/5-full.png', fullPage: true });
+    const fullInfo = await page.evaluate(() => ({ cards: document.querySelectorAll('.pcard').length, rallies: document.querySelectorAll('.rally').length,
+      courts: document.querySelectorAll('svg.court').length, plan: document.querySelectorAll('.plan-item').length,
+      painted: (() => { const c = document.querySelector('.overlay-canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; })() }));
+    console.error('FULL ' + JSON.stringify(fullInfo));
+  } else {
   await page.waitForSelector('text=still in development', { timeout: 20000 });
   await page.screenshot({ path: OUT + '/4-coupon.png', fullPage: false });
+  }
   const couponFlow = { pngBytes, fullPolls, unavailableShown: true };
   const xss = await page.evaluate(() => document.querySelectorAll('b').length);
-  console.log(JSON.stringify({ couponFlow, progress: { samples: seen.length, first: seen[0], last: seen[seen.length - 1], monotonic }, created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
+  console.log(JSON.stringify({ tap: started && started.our_tap, couponFlow, progress: { samples: seen.length, first: seen[0], last: seen[seen.length - 1], monotonic }, created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
     hasVideo: await page.locator('video').count(), folds: await page.$$eval('details.fold > summary', (a) => a.map((x) => x.textContent)), hook: await page.$eval('.hook', (e) => e.textContent), tiles: await page.$$eval('.tile', (a) => a.map((x) => x.textContent)) }, null, 1));
   await browser.close(); srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });

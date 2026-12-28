@@ -23,7 +23,7 @@ export function renderTeaser(doc, { file, unlock } = {}) {
     h("div", { class: "row actions" }, watch,
       h("button", { class: "btn", type: "button", onclick: () => shareSnapshot(doc, snap) }, "⤓ Save image"),
       h("button", { class: "btn", type: "button", onclick: () => printAll() }, "PDF")),
-    h("a", { class: "btn btn-primary btn-lg cta", href: "#unlock", onclick: (e) => { e.preventDefault();
+    (doc.locked || []).length === 0 ? null : h("a", { class: "btn btn-primary btn-lg cta", href: "#unlock", onclick: (e) => { e.preventDefault();
       const d = document.getElementById("unlock"); d.open = true; d.scrollIntoView({ behavior: "smooth" }); } },
       "Unlock the full report")));
 

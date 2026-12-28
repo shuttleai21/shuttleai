@@ -10,7 +10,8 @@ Modes (input.mode):
             {"mode":"teaser","job_id":"...","source":{"kind":"url","ref":"<presigned GET>"},
              "object_key":"uploads/...","format":{...},"teams":{...},"coached":"T",
              "our_row":"top","user_finals":{"3":{"T":15,"O":17}}}
-  full    - not built yet; returns a clear error instead of a fake report.
+  full    - teaser + court + players + shuttle + rallies -> {"report": <full document>} (GPU).
+            Same input as teaser, plus "overlay_put_url" (presigned R2 PUT for the overlay tracks).
 """
 from __future__ import annotations
 
@@ -21,11 +22,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from shuttleai import media, teaser
+from shuttleai import full_report, media, teaser
 
 MODELS = Path(os.environ.get("SHUTTLEAI_MODELS", "/models"))
 # Bump on every worker change: health and every result report it, so tests show which build is live.
-WORKER_VERSION = "0.2.1"
+WORKER_VERSION = "0.3.0"
 
 
 def health() -> dict:
@@ -83,6 +84,20 @@ def run_teaser(inp: dict) -> dict:
     return doc if "error" in doc else {"report": doc}
 
 
+def run_full(inp: dict) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        got = media.fetch(inp["source"], Path(tmp))
+        meta = media.probe(got["path"])
+        gate = media.quality_gate(got["path"], meta)
+        if not gate["pass"]:
+            return {"error": "quality_gate", "quality": gate, "meta": meta}
+        checks = [{"id": c["id"], "status": {"ok": "pass"}.get(c["status"], c["status"]), "note": str(c["value"])}
+                  for c in gate["checks"]]
+        doc = full_report.run_full(video_path=got["path"], inp=inp, meta=meta, quality_checks=checks,
+                                   our_tap=inp.get("our_tap"))
+    return doc if "error" in doc else {"report": doc}
+
+
 def handle(job: dict) -> dict:
     inp = job.get("input") or {}
     mode = inp.get("mode", "health")
@@ -94,6 +109,8 @@ def handle(job: dict) -> dict:
             out = probe(inp)
         elif mode == "teaser":
             out = run_teaser(inp)
+        elif mode == "full":
+            out = run_full(inp)
         else:
             out = {"error": "unknown_mode", "detail": f"mode {mode!r} is not built yet"}
     except media.FetchError as e:

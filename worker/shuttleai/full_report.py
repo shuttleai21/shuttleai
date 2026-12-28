@@ -1,0 +1,305 @@
+"""Full Coach Report: teaser (scoreboard) + court + players + shuttle + rallies -> contract doc.
+
+GPU-heavy stages only run inside rally windows (the stretch before each score change), not
+over dead time between points. Each stage reports ok / gated / failed; a gated stage's
+sections are null and the report says why.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+import urllib.request
+
+import cv2
+import numpy as np
+
+from . import court, players, rallies as R, scoreboard_reader, shuttle
+from .analytics import full as A
+from .analytics.scoreboard import Format, scoreboard_insights
+from .report import validate
+from .teaser import run_teaser
+
+WINDOW_BEFORE_S = 40.0     # longest rally we look back for, before a score change
+PLAYER_FPS = 10.0
+VIEW_OK = 0.45             # court-view agreement below this = cut-away / advert / zoom
+
+
+def rally_windows(points: list[dict], duration: float) -> list[tuple[float, float]]:
+    """Merged [start, end] spans to analyse: from the previous visible score change (or 40 s
+    before) to 1 s after this one."""
+    spans, prev = [], 0.0
+    for p in points:
+        t = p.get("t")
+        if t is None:
+            continue
+        spans.append((max(prev, t - WINDOW_BEFORE_S), min(duration, t + 1.0)))
+        prev = t
+    merged = []
+    for a, b in sorted(spans):
+        if merged and a <= merged[-1][1] + 2.0:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def players_in_window(path, meta, fit, det, t0, t1, fps=PLAYER_FPS):
+    w, h = meta["width"], meta["height"]
+    proc = subprocess.Popen(
+        ["ffmpeg", "-loglevel", "error", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", path, "-vf", f"fps={fps}",
+         "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
+    n, i, out, agree = w * h * 3, 0, [], []
+    while True:
+        b = proc.stdout.read(n)
+        if len(b) < n:
+            break
+        img = np.frombuffer(b, np.uint8).reshape(h, w, 3)
+        t = t0 + i / fps
+        if i % int(fps) == 0:  # once a second: is this still the fitted court view?
+            agree.append((t, court.view_agreement(img, fit)))
+        out.append((t, [players.Det(t, d, c, cl, players.torso_colour(img, d)) for d, c, cl in players.on_court(det(img), fit, h)]))
+        i += 1
+    proc.wait()
+    return out, agree
+
+
+def run_full(*, video_path: str, inp: dict, meta: dict, quality_checks: list | None = None, our_tap=None,
+             progress=lambda *_: None) -> dict:
+    t_all = time.monotonic()
+    fmt = inp["format"]
+    teaser = run_teaser(video_path=video_path, job_id=inp["job_id"], source=_source(inp, meta), fmt=fmt,
+                        teams=inp["teams"], coached=inp.get("coached", "T"), our_row=inp.get("our_row", "top"),
+                        user_finals={int(k): v for k, v in (inp.get("user_finals") or {}).items()} or None,
+                        quality_checks=quality_checks, meta=meta)
+    if "error" in teaser:
+        return teaser
+    stages = teaser["quality"]["stages"]
+    points = teaser["score"]["points"]
+    progress("court")
+
+    # ---- F1 court
+    t = time.monotonic()
+    lay = scoreboard_reader.locate(video_path, meta)
+    excl = []
+    if lay:  # the whole overlay panel, not just the digit boxes: names and logos are white too
+        x, y, w, h = lay.roi
+        excl = [(max(0, x - 3 * w), max(0, y - h // 2), 4 * w + 20, 2 * h + 40)]
+    bg = court.background(video_path, meta["duration_s"], meta["width"], meta["height"])
+    fit = court.fit(bg, exclude=excl)
+    if fit is None or fit.score < 0.3 or fit.inlier_px > 4.0:
+        stages["court"] = {"status": "gated", "seconds": round(time.monotonic() - t, 1),
+                           "metric": f"court lines not found reliably ({'none' if fit is None else f'score {fit.score}, {fit.inlier_px} px'})"}
+        return _finish(teaser, stages, sections=None, t_all=t_all)
+    stages["court"] = {"status": "ok", "seconds": round(time.monotonic() - t, 1), "metric": f"line fit {fit.inlier_px} px, score {fit.score}"}
+
+    # ---- F2 + F3 inside rally windows
+    windows = rally_windows(points, meta["duration_s"])
+    det = players.Detector()
+    sh_sess = shuttle._session("tracknet.onnx")
+    med = shuttle.median_background(video_path, meta["duration_s"], n=31)
+    det_frames, agree, sh_parts = [], [], []
+    t_p = t_s = 0.0
+    for k, (a, b) in enumerate(windows):
+        progress("tracking", k / max(1, len(windows)))
+        t = time.monotonic()
+        df, ag = players_in_window(video_path, meta, fit, det, a, b)
+        det_frames += df; agree += ag; t_p += time.monotonic() - t
+        t = time.monotonic()
+        sh_parts.append(shuttle.track(video_path, meta, t0=a, dur=b - a, median=med, session=sh_sess)); t_s += time.monotonic() - t
+
+    stages["players"] = {"status": "ok", "seconds": round(t_p, 1), "metric": None}
+    stages["shuttle"] = {"status": "ok", "seconds": round(t_s, 1), "metric": None}
+    sections = assemble(teaser, stages, inp, windows, det_frames, agree, sh_parts, fit, our_tap=our_tap)
+    return _finish(teaser, stages, sections, t_all)
+
+
+def assemble(teaser, stages, inp, windows, det_frames, agree, sh_parts, fit, our_tap=None) -> dict | None:
+    """Everything after the GPU: officials, tracks, teams, rallies, hits, analytics, overlay.
+    Pure given its inputs, so it is tested on saved stage outputs."""
+    points = teaser["score"]["points"]
+    spots = players.static_spots(det_frames)
+    det_frames = players.remove_officials(det_frames, spots)
+    tracks = players.track(det_frames)
+    four = np.mean([len(d) == 4 for _, d in det_frames]) if det_frames else 0
+    if not tracks:
+        stages["players"].update(status="gated", metric="no players tracked on court")
+        return None
+    centres, _ = players.team_colours(tracks)
+    coached_c = _coached_centre(centres, our_tap, tracks)
+    teams = players.teams_by_side(tracks, centres, coached_c, _game_of(points))
+    pid, pid_level = A.player_ids(tracks, teams)
+    stages["players"]["metric"] = (f"all 4 players found in {round(100 * four)}% of sampled frames; "
+                                   f"{len(spots)} officials' spots removed; teams from the half each colour played in")
+
+    view_ok = _view_ok(agree)
+    at = _players_at(tracks, det_frames)
+    all_rallies, vis_share = [], []
+    for (a, b), st in zip(windows, sh_parts):
+        vis_share.append(float(st.visible().mean()) if len(st.xy) else 0.0)
+        pts = [p for p in points if p["t"] is not None and a <= p["t"] <= b + 0.5]
+        rs = R.segment_rallies(pts, st.visible(), st.fps, st.t0, view_ok)
+        for r in rs:
+            if r.excluded or r.t_start is None:
+                continue
+            fa, fb = int((r.t_start - st.t0) * st.fps), int((r.t_end - st.t0) * st.fps)
+            r.hits = R.attribute(R.detect_hits(st.xy, st.fps, st.t0, fa, fb), st.xy, st.fps, st.t0, at)
+            R.classify(r.hits)
+            r.server = _server_of(points, r)
+            r.landing = R.landing_point(st.xy, st.fps, fa, min(len(st.xy) - 1, fb + int(st.fps)), fit, lambda p: True)
+        all_rallies += rs
+    for i, r in enumerate(all_rallies):
+        r.id = i + 1
+    tracked = [r for r in all_rallies if not r.excluded]
+    vs = float(np.mean(vis_share)) if vis_share else 0.0
+    stages["shuttle"].update(status="ok" if vs > 0.3 else "gated", metric=f"shuttle seen in {round(100 * vs)}% of rally-window frames")
+    stages["rallies"] = {"status": "ok" if len(tracked) >= A.MIN_RALLIES else "gated", "seconds": 0.0,
+                         "metric": f"{len(tracked)} of {len(all_rallies)} scoreboard points matched to a tracked rally"}
+
+    # Teams never cross the net within a game: a hit's team comes from its side; the track
+    # only decides which partner (1 or 2). A box from the other half can't flip the team.
+    game_of = _game_of(points)
+    side_team = {}
+    for tr in tracks:
+        if tr.id in teams:
+            far = np.median([d.court[1] for d in tr.dets]) < 6.70
+            side_team.setdefault((game_of(tr.dets[0].t), far), []).append(teams[tr.id])
+    side_team = {k: max(set(v), key=v.count) for k, v in side_team.items()}
+    hit_pid = {}
+    for r in tracked:
+        srv = getattr(r, "server", None)
+        if r.hits and srv:
+            first_team = side_team.get((r.game, r.hits[0].side == "far"))
+            if first_team and first_team != srv and r.hits[0].kind == "serve":
+                r.hits[0].kind = "other"      # the serve itself wasn't seen; this is the return
+                r.inferred_serve = True
+        for hgt in r.hits:
+            team = side_team.get((r.game, hgt.side == "far"))
+            base = pid.get(hgt.hitter)
+            if team and base:
+                hit_pid[id(hgt)] = base if base[0] == team else team + base[1]
+                if base[0] != team:
+                    hgt.conf = "Low"
+    mov = A.movement(tracks, pid)
+    shots = A.shot_section(tracked, pid, hit_pid) if stages["shuttle"]["status"] == "ok" else []
+    cards = A.player_cards(mov, shots, tracked, pid_level)
+    fmt = inp["format"]
+    labels = {k: v["label"] for k, v in inp["teams"].items()}
+    f_ins, f_plan = A.full_insights(tracked, shots, cards, inp.get("coached", "T"), labels)
+    from .teaser import points_from_reader
+    _, sb_plan = scoreboard_insights(points_from_reader(points), Format(fmt["points_per_game"], fmt["cap"], fmt["games_to_win"]),
+                                     inp.get("coached", "T"), labels)
+    return {
+        "rallies": A.rally_section(all_rallies),
+        "players": cards or None,
+        "heatmaps": {"positions": A.heat_cells(mov), "rally_ends": A.rally_end_points(tracked)},
+        "shots": shots or None,
+        "targeting": A.targeting(shots, tracked) if shots else None,
+        "insights_full": f_ins,
+        "plan": sb_plan + f_plan,
+        "overlay": _overlay(tracks, pid, teams, sh_parts, inp.get("overlay_put_url")),
+    }
+
+
+def _finish(teaser: dict, stages: dict, sections: dict | None, t_all: float) -> dict:
+    doc = json.loads(json.dumps(teaser))
+    doc["job"]["stage"] = "full"
+    doc["quality"]["stages"] = stages
+    doc["locked"] = []
+    if sections:
+        for k in ("rallies", "players", "heatmaps", "shots", "targeting", "plan", "overlay"):
+            doc[k] = sections[k]
+        doc["insights"] = doc["insights"] + sections["insights_full"]
+    errs = validate(doc)
+    if errs:
+        raise ValueError("full report failed contract validation: " + "; ".join(errs[:5]))
+    doc["quality"]["stages"]["total"] = {"status": "ok", "seconds": round(time.monotonic() - t_all, 1), "metric": None}
+    return doc
+
+
+def _server_of(points, rally):
+    """Who served this rally: the score point carries it (rally-point rule: the previous point's
+    winner serves; unknown at a game's first point)."""
+    return (rally.point or {}).get("server")
+
+
+def _game_of(points):
+    """Game number at time t: the game of the next visible score change."""
+    ts = [(p["t"], p["game"]) for p in points if p.get("t") is not None]
+
+    def g(t):
+        for tt, gg in ts:
+            if tt >= t:
+                return gg
+        return ts[-1][1] if ts else 1
+    return g
+
+
+def _source(inp, meta):
+    return {"kind": "upload", "ref": inp.get("object_key") or "upload", "duration_s": meta["duration_s"],
+            "fps": meta["fps"], "width": meta["width"], "height": meta["height"]}
+
+
+def _coached_centre(centres, our_tap, tracks) -> int:
+    """Which shirt colour is ours: the player the user tapped, else colour cluster 0 (Low conf)."""
+    if our_tap:
+        t, x, y = our_tap["t"], our_tap["x"], our_tap["y"]
+        best = None
+        for tr in tracks:
+            for d in tr.dets:
+                if abs(d.t - t) < 0.3:
+                    x1, y1, x2, y2 = d.box[:4]
+                    if x1 <= x <= x2 and y1 <= y <= y2 and not np.isnan(d.colour).any():
+                        best = d.colour
+        if best is not None:
+            return int(np.argmin(np.linalg.norm(centres - best, axis=1)))
+    return 0
+
+
+def _view_ok(agree):
+    arr = np.array(agree) if agree else np.zeros((0, 2))
+
+    def ok(a, b):
+        sel = arr[(arr[:, 0] >= a - 1) & (arr[:, 0] <= b + 1)] if len(arr) else arr
+        return True if not len(sel) else float(np.min(sel[:, 1])) >= VIEW_OK
+    return ok
+
+
+def _players_at(tracks, det_frames):
+    by_t = {}
+    for tr in tracks:
+        for d in tr.dets:
+            by_t.setdefault(round(d.t, 2), []).append((tr.id, d.box, d.court))
+    ts = np.array(sorted(by_t))
+
+    def at(t):
+        if not len(ts):
+            return []
+        i = int(np.argmin(np.abs(ts - t)))
+        return by_t[ts[i]] if abs(ts[i] - t) <= 0.15 else []
+    return at
+
+
+def overlay_data(tracks, pid, teams, sh_parts) -> dict:
+    """Per-frame boxes (10 fps) + shuttle points (30 fps) for drawing in the browser."""
+    data = {"players": [], "shuttle": []}
+    for tr in tracks:
+        p = pid.get(tr.id)
+        if not p:
+            continue
+        data["players"].append({"id": p, "team": teams.get(tr.id),
+                                "f": [[round(d.t, 2)] + [int(v) for v in d.box[:4]] for d in tr.dets]})
+    for st in sh_parts:
+        for i, (x, y) in enumerate(st.xy):
+            if not np.isnan(x):
+                data["shuttle"].append([round(st.t0 + i / st.fps, 3), int(x), int(y)])
+    return data
+
+
+def _overlay(tracks, pid, teams, sh_parts, put_url):
+    if not put_url:
+        return None
+    body = json.dumps(overlay_data(tracks, pid, teams, sh_parts), separators=(",", ":")).encode()
+    req = urllib.request.Request(put_url, data=body, method="PUT", headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=60).read()
+    return {"tracks_url": "overlay", "fps": PLAYER_FPS}

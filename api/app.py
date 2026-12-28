@@ -96,11 +96,18 @@ class FormatIn(BaseModel):
     games_to_win: int = Field(ge=1, le=3)
 
 
+class Tap(BaseModel):
+    t: float = Field(ge=0)
+    x: float = Field(ge=0, le=8000)
+    y: float = Field(ge=0, le=8000)
+
+
 class StartJob(BaseModel):
     format: FormatIn
     ours: Team = Team(label="Our team")
     theirs: Team = Team(label="Opponent")
     our_row: str = Field(default="top", pattern="^(top|bottom)$")
+    our_tap: Tap | None = None  # one of our players, tapped on a frame: pins which shirts are ours
     user_finals: dict[int, dict[str, int]] | None = None  # {3: {"ours": 15, "theirs": 17}}
 
     @field_validator("user_finals")
@@ -219,13 +226,16 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
         if store.incr(f"coupon:{code}:used", 365 * DAY) > cap:
             store.incr(f"coupon:{code}:used", 365 * DAY, by=-1)
             return err("coupon_used_up", 410, "That coupon has been fully used.")
-        payload = {**job["params"], "mode": "full", "source": {"kind": "url", "ref": r2.url("GET", job["object_key"], 3 * 3600)}}
+        overlay_key = f"overlays/{job['id']}.json"
+        payload = {**job["params"], "mode": "full", "source": {"kind": "url", "ref": r2.url("GET", job["object_key"], 3 * 3600)},
+                   "overlay_put_url": r2.url("PUT", overlay_key, 3 * 3600)}
         try:
             run_id = runpod.submit(payload, webhook=hook_url())
         except Exception:  # noqa: BLE001
             store.incr(f"coupon:{code}:used", 365 * DAY, by=-1)
             return err("worker_unavailable", 502, "Analysis service unavailable, try again shortly. Your coupon wasn't used.")
-        job.update(unlocked={"via": "coupon"}, coupon=code, full_status="queued", full_runpod_id=run_id, full_last_poll=0)
+        job.update(unlocked={"via": "coupon"}, coupon=code, full_status="queued", full_runpod_id=run_id, full_last_poll=0,
+                   overlay_key=overlay_key)
         store.set(f"job:{job['id']}", job, TTL)
         store.set(f"rp:{run_id}", {"job_id": job["id"], "kind": "full"}, TTL)
         return JSONResponse(public(job), status_code=202)
@@ -287,6 +297,14 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
             store.set(f"job:{job['id']}", job, TTL)
         return JSONResponse(public(job))
 
+    async def overlay(req: Request):
+        """Player boxes + shuttle path for the overlay player; short-lived link, full report only."""
+        job = store.get(f"job:{req.path_params['job_id']}")
+        if not job or job.get("full_status") != "ready" or not job.get("overlay_key"):
+            return err("not_found", 404)
+        from starlette.responses import RedirectResponse
+        return RedirectResponse(r2.url("GET", job["overlay_key"], 600), status_code=307)
+
     async def runpod_webhook(req: Request):
         if not settings.webhook_secret or not secrets.compare_digest(req.path_params["secret"], settings.webhook_secret):
             return err("forbidden", 403)
@@ -307,6 +325,7 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
         Route("/jobs/{job_id}", get_job),
         Route("/jobs/{job_id}/start", start_job, methods=["POST"]),
         Route("/jobs/{job_id}/unlock", unlock_job, methods=["POST"]),
+        Route("/jobs/{job_id}/overlay", overlay),
         Route("/webhooks/runpod/{secret}", runpod_webhook, methods=["POST"]),
     ]
     mw = [Middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=["GET", "POST"],
@@ -326,7 +345,8 @@ def teaser_payload(job: dict, data: StartJob, get_url: str) -> dict:
               if data.user_finals else None)
     return {"mode": "teaser", "job_id": job["id"], "source": {"kind": "url", "ref": get_url},
             "object_key": job["object_key"], "format": data.format.model_dump(), "teams": teams,
-            "coached": "T", "our_row": data.our_row, "user_finals": finals}
+            "coached": "T", "our_row": data.our_row, "user_finals": finals,
+            "our_tap": data.our_tap.model_dump() if data.our_tap else None}
 
 
 def _user_error(code: str) -> dict:
