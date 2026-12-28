@@ -88,40 +88,60 @@ def _locate(hm: np.ndarray):
     return (x + w / 2, y + h / 2), float(hm.max())
 
 
-def track(path: str, meta: dict, t0: float = 0.0, dur: float | None = None, median: np.ndarray | None = None,
-          batch: int = 4, session=None) -> ShuttleTrack:
-    sess = session or _session("tracknet.onnx")
-    median = median if median is not None else median_background(path, meta["duration_s"])
-    med = np.moveaxis(median, -1, 0).astype(np.float32) / 255.0            # (3, H, W)
-    sx, sy = meta["width"] / TW, meta["height"] / TH
-    xy, conf, buf, windows = [], [], [], []
+class ShuttleStream:
+    """Feed frames one by one (RGB, model size); TrackNet runs per 8-frame window, batched.
+    Lets one video decode pass serve both the shuttle and the player trackers."""
 
-    def flush():
-        if not windows:
+    def __init__(self, meta: dict, median: np.ndarray, t0: float, session=None, batch: int = 8):
+        self.sess = session or _session("tracknet.onnx")
+        self.med = np.moveaxis(median, -1, 0).astype(np.float32) / 255.0      # (3, H, W)
+        self.sx, self.sy = meta["width"] / TW, meta["height"] / TH
+        self.fps, self.t0, self.batch = meta["fps"], t0, batch
+        self.xy, self.conf, self.buf, self.windows, self.counts = [], [], [], [], []
+        self.infer_s = 0.0
+
+    def push(self, rgb_small: np.ndarray) -> None:
+        self.buf.append(np.moveaxis(rgb_small, -1, 0).astype(np.float32) / 255.0)
+        if len(self.buf) == SEQ:
+            self.windows.append(np.concatenate([self.med] + self.buf, 0)); self.counts.append(SEQ); self.buf = []
+            if len(self.windows) == self.batch:
+                self._flush()
+
+    def _flush(self):
+        if not self.windows:
             return
-        x = np.stack(windows).astype(np.float32)                              # (B, 27, H, W)
-        hms = sess.run(None, {"frames": x})[0]                                # (B, 8, H, W)
-        for w_hm, n_real in zip(hms, counts):
+        import time
+        t = time.monotonic()
+        hms = self.sess.run(None, {"frames": np.stack(self.windows).astype(np.float32)})[0]   # (B, 8, H, W)
+        self.infer_s += time.monotonic() - t
+        for w_hm, n_real in zip(hms, self.counts):
             for k in range(n_real):
                 p, c = _locate(w_hm[k])
-                xy.append((p[0] * sx, p[1] * sy) if p else (np.nan, np.nan))
-                conf.append(c if p else 0.0)
-        windows.clear()
-        counts.clear()
+                self.xy.append((p[0] * self.sx, p[1] * self.sy) if p else (np.nan, np.nan))
+                self.conf.append(c if p else 0.0)
+        self.windows.clear(); self.counts.clear()
 
-    counts: list[int] = []
+    def finish(self) -> "ShuttleTrack":
+        if self.buf:  # pad the tail by repeating the last frame; only the real frames are kept
+            n_real = len(self.buf)
+            self.buf += [self.buf[-1]] * (SEQ - n_real)
+            self.windows.append(np.concatenate([self.med] + self.buf, 0)); self.counts.append(n_real); self.buf = []
+        self._flush()
+        return ShuttleTrack(fps=self.fps, t0=self.t0, xy=np.array(self.xy, np.float64).reshape(-1, 2), conf=np.array(self.conf))
+
+
+def track(path: str, meta: dict, t0: float = 0.0, dur: float | None = None, median: np.ndarray | None = None,
+          batch: int = 4, session=None) -> ShuttleTrack:
+    median = median if median is not None else median_background(path, meta["duration_s"])
+    st = ShuttleStream(meta, median, t0, session=session, batch=batch)
     for f in frames_rgb(path, t0, dur):
-        buf.append(np.moveaxis(f, -1, 0).astype(np.float32) / 255.0)
-        if len(buf) == SEQ:
-            windows.append(np.concatenate([med] + buf, 0)); counts.append(SEQ); buf = []
-            if len(windows) == batch:
-                flush()
-    if buf:  # pad the tail by repeating the last frame; only the real frames are kept
-        n_real = len(buf)
-        buf += [buf[-1]] * (SEQ - n_real)
-        windows.append(np.concatenate([med] + buf, 0)); counts.append(n_real)
-    flush()
-    return ShuttleTrack(fps=meta["fps"], t0=t0, xy=np.array(xy, np.float64).reshape(-1, 2), conf=np.array(conf))
+        st.push(f)
+    return st.finish()
+
+
+def session_providers(sess) -> list[str]:
+    """What the session actually runs on (CUDA can be 'available' yet fall back to CPU)."""
+    return list(sess.get_providers())
 
 
 def model_meta() -> dict:

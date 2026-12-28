@@ -44,23 +44,50 @@ def rally_windows(points: list[dict], duration: float) -> list[tuple[float, floa
     return merged
 
 
-def players_in_window(path, meta, fit, det, t0, t1, fps=PLAYER_FPS):
-    w, h = meta["width"], meta["height"]
+def log(msg: str) -> None:
+    """One line per step in the RunPod worker log, so a slow run shows where it is."""
+    print(f"[full {time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+class Timings(dict):
+    def add(self, k, v):
+        self[k] = self.get(k, 0.0) + v
+
+
+def process_window(path, meta, fit, det, sh_stream, t0, t1, player_every=3, timings: Timings | None = None):
+    """ONE decode pass over [t0, t1]: every frame -> shuttle; every `player_every`-th -> player
+    detection; one frame a second -> court-view check. Returns (player frames, view agreement)."""
+    timings = timings if timings is not None else Timings()
+    w, h, fps = meta["width"], meta["height"], meta["fps"]
     proc = subprocess.Popen(
-        ["ffmpeg", "-loglevel", "error", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", path, "-vf", f"fps={fps}",
-         "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
+        ["ffmpeg", "-loglevel", "error", "-threads", "0", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", path,
+         "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE, bufsize=w * h * 3 * 4)
     n, i, out, agree = w * h * 3, 0, [], []
+    every_s = max(1, int(round(fps)))
     while True:
+        t = time.monotonic()
         b = proc.stdout.read(n)
+        timings.add("decode_s", time.monotonic() - t)
         if len(b) < n:
             break
         img = np.frombuffer(b, np.uint8).reshape(h, w, 3)
-        t = t0 + i / fps
-        if i % int(fps) == 0:  # once a second: is this still the fitted court view?
-            agree.append((t, court.view_agreement(img, fit)))
-        out.append((t, [players.Det(t, d, c, cl, players.torso_colour(img, d)) for d, c, cl in players.on_court(det(img), fit, h)]))
+        ts = t0 + i / fps
+        t = time.monotonic()
+        small = cv2.cvtColor(cv2.resize(img, (shuttle.TW, shuttle.TH), interpolation=cv2.INTER_LINEAR), cv2.COLOR_BGR2RGB)
+        sh_stream.push(small)
+        timings.add("shuttle_s", time.monotonic() - t)
+        if i % player_every == 0:
+            t = time.monotonic()
+            dets = det(img)
+            timings.add("detect_s", time.monotonic() - t)
+            out.append((ts, [players.Det(ts, d, c, cl, players.torso_colour(img, d)) for d, c, cl in players.on_court(dets, fit, h)]))
+        if i % every_s == 0:
+            t = time.monotonic()
+            agree.append((ts, court.view_agreement(img, fit)))
+            timings.add("view_s", time.monotonic() - t)
         i += 1
     proc.wait()
+    timings.add("frames", i)
     return out, agree
 
 
@@ -79,6 +106,7 @@ def run_full(*, video_path: str, inp: dict, meta: dict, quality_checks: list | N
     progress("court")
 
     # ---- F1 court
+    log(f"teaser ok ({len(points)} points)")
     t = time.monotonic()
     lay = scoreboard_reader.locate(video_path, meta)
     excl = []
@@ -93,23 +121,33 @@ def run_full(*, video_path: str, inp: dict, meta: dict, quality_checks: list | N
         return _finish(teaser, stages, sections=None, t_all=t_all)
     stages["court"] = {"status": "ok", "seconds": round(time.monotonic() - t, 1), "metric": f"line fit {fit.inlier_px} px, score {fit.score}"}
 
-    # ---- F2 + F3 inside rally windows
+    # ---- F2 + F3 inside rally windows: one decode pass per window feeds both trackers
     windows = rally_windows(points, meta["duration_s"])
+    span = sum(b - a for a, b in windows)
+    log(f"court ok ({stages['court']['seconds']}s); {len(windows)} windows, {span:.0f}s of video to track")
     det = players.Detector()
     sh_sess = shuttle._session("tracknet.onnx")
+    log(f"providers: detector {shuttle.session_providers(det.sess)}, tracknet {shuttle.session_providers(sh_sess)}")
+    t = time.monotonic()
     med = shuttle.median_background(video_path, meta["duration_s"], n=31)
-    det_frames, agree, sh_parts = [], [], []
-    t_p = t_s = 0.0
+    log(f"shuttle background {time.monotonic() - t:.1f}s")
+    det_frames, agree, sh_parts, tm = [], [], [], Timings()
+    t_track = time.monotonic()
     for k, (a, b) in enumerate(windows):
-        progress("tracking", k / max(1, len(windows)))
-        t = time.monotonic()
-        df, ag = players_in_window(video_path, meta, fit, det, a, b)
-        det_frames += df; agree += ag; t_p += time.monotonic() - t
-        t = time.monotonic()
-        sh_parts.append(shuttle.track(video_path, meta, t0=a, dur=b - a, median=med, session=sh_sess)); t_s += time.monotonic() - t
+        st = shuttle.ShuttleStream(meta, med, a, session=sh_sess)
+        df, ag = process_window(video_path, meta, fit, det, st, a, b, timings=tm)
+        sh_parts.append(st.finish())
+        tm.add("tracknet_infer_s", st.infer_s)
+        det_frames += df; agree += ag
+        if k % 5 == 0 or k == len(windows) - 1:
+            done = sum(bb - aa for aa, bb in windows[:k + 1])
+            el = time.monotonic() - t_track
+            log(f"tracking window {k + 1}/{len(windows)}: {done:.0f}/{span:.0f}s video in {el:.0f}s "
+                f"(decode {tm.get('decode_s', 0):.0f}s, detect {tm.get('detect_s', 0):.0f}s, "
+                f"shuttle {tm.get('shuttle_s', 0):.0f}s, view {tm.get('view_s', 0):.0f}s)")
+    t_p = time.monotonic() - t_track
+    t_s = tm.get("shuttle_s", 0.0)
 
-    stages["players"] = {"status": "ok", "seconds": round(t_p, 1), "metric": None}
-    stages["shuttle"] = {"status": "ok", "seconds": round(t_s, 1), "metric": None}
     sections = assemble(teaser, stages, inp, windows, det_frames, agree, sh_parts, fit, our_tap=our_tap)
     return _finish(teaser, stages, sections, t_all)
 
@@ -303,3 +341,42 @@ def _overlay(tracks, pid, teams, sh_parts, put_url):
     req = urllib.request.Request(put_url, data=body, method="PUT", headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=60).read()
     return {"tracks_url": "overlay", "fps": PLAYER_FPS}
+
+
+def bench(*, video_path: str, meta: dict, t0: float | None = None, dur: float = 60.0) -> dict:
+    """~1-2 min diagnostic: court fit + one window of the real tracking pass, per-part timings
+    and the execution providers actually used. Answers 'why is the full run slow?'."""
+    out = {}
+    t = time.monotonic()
+    lay = scoreboard_reader.locate(video_path, meta)
+    excl = []
+    if lay:
+        x, y, w, h = lay.roi
+        excl = [(max(0, x - 3 * w), max(0, y - h // 2), 4 * w + 20, 2 * h + 40)]
+    bg = court.background(video_path, meta["duration_s"], meta["width"], meta["height"])
+    fit = court.fit(bg, exclude=excl)
+    out["court_s"] = round(time.monotonic() - t, 1)
+    out["court_fit_px"] = fit.inlier_px if fit else None
+    if fit is None:
+        return out
+    det = players.Detector()
+    sh_sess = shuttle._session("tracknet.onnx")
+    out["providers"] = {"detector": shuttle.session_providers(det.sess), "tracknet": shuttle.session_providers(sh_sess)}
+    t = time.monotonic()
+    med = shuttle.median_background(video_path, meta["duration_s"], n=31)
+    out["background_s"] = round(time.monotonic() - t, 1)
+    t0 = t0 if t0 is not None else meta["duration_s"] * 0.4
+    tm = Timings()
+    st = shuttle.ShuttleStream(meta, med, t0, session=sh_sess)
+    t = time.monotonic()
+    df, ag = process_window(video_path, meta, fit, det, st, t0, t0 + dur, timings=tm)
+    tr = st.finish()
+    wall = time.monotonic() - t
+    n = max(1, int(tm["frames"]))
+    out.update({"window_s": dur, "frames": n, "wall_s": round(wall, 1),
+                "ms_per_frame": {k: round(1000 * tm.get(k, 0) / n, 2) for k in ("decode_s", "shuttle_s", "detect_s", "view_s")},
+                "tracknet_infer_ms_per_frame": round(1000 * st.infer_s / n, 2),
+                "shuttle_seen_pct": round(100 * float(tr.visible().mean()), 1),
+                "players_per_frame": round(float(np.mean([len(d) for _, d in df])), 2) if df else 0,
+                "realtime_factor": round(dur / wall, 2)})
+    return out

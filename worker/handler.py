@@ -10,6 +10,8 @@ Modes (input.mode):
             {"mode":"teaser","job_id":"...","source":{"kind":"url","ref":"<presigned GET>"},
              "object_key":"uploads/...","format":{...},"teams":{...},"coached":"T",
              "our_row":"top","user_finals":{"3":{"T":15,"O":17}}}
+  bench   - ~1-2 min diagnostic: court fit + one 60 s tracking window -> ms/frame per part and the
+            execution providers each model actually uses. {"mode":"bench","source":{...}}
   full    - teaser + court + players + shuttle + rallies -> {"report": <full document>} (GPU).
             Same input as teaser, plus "overlay_put_url" (presigned R2 PUT for the overlay tracks).
 """
@@ -93,6 +95,13 @@ def run_teaser(inp: dict) -> dict:
     return doc if "error" in doc else {"report": doc}
 
 
+def run_bench(inp: dict) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        got = media.fetch(inp["source"], Path(tmp))
+        meta = media.probe(got["path"])
+        return {"bench": full_report.bench(video_path=got["path"], meta=meta, t0=inp.get("t0"), dur=float(inp.get("dur", 60)))}
+
+
 def run_full(inp: dict) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         got = media.fetch(inp["source"], Path(tmp))
@@ -120,6 +129,8 @@ def handle(job: dict) -> dict:
             out = run_teaser(inp)
         elif mode == "full":
             out = run_full(inp)
+        elif mode == "bench":
+            out = run_bench(inp)
         else:
             out = {"error": "unknown_mode", "detail": f"mode {mode!r} is not built yet"}
     except media.FetchError as e:
