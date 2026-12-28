@@ -18,71 +18,68 @@ MIN_RALLIES = 6  # below this, per-rally patterns are not reported
 # ---------------- identity: tracks -> T1/T2/O1/O2 ----------------
 
 def player_ids(tracks, teams: dict[int, str]) -> tuple[dict[int, str], str]:
-    """Two slots per team; a new track inherits the slot whose last track ended nearest in
-    time and place. Partners in identical shirts can still swap: confidence says so."""
-    slots = {k: [None, None] for k in ("T", "O")}       # (end_t, end_pos)
-    out, swaps_risk = {}, 0
+    """Two slots per team. A track takes a slot that is free when it starts (no overlap in
+    time); among free slots, the one whose last track ended nearest in time and place. A
+    third simultaneous track for a team is a duplicate detection and gets no player id.
+    Partners in identical shirts can still swap between rallies: confidence says so."""
+    slots = {k: [None, None] for k in ("T", "O")}       # (end_t, end_pos) of the slot's last track
+    out, close_calls = {}, 0
     for tr in sorted(tracks, key=lambda t: t.dets[0].t):
         team = teams.get(tr.id)
         if team is None:
             continue
         t0, p0 = tr.dets[0].t, tr.dets[0].court
-        free = [i for i, s in enumerate(slots[team]) if s is None or s[0] <= t0 + 0.05]
+        free = [i for i, s in enumerate(slots[team]) if s is None or s[0] < t0]
         if not free:
-            free = [min((0, 1), key=lambda i: slots[team][i][0])]
+            continue  # both partners already tracked right now: duplicate
         if len(free) == 2 and all(s is not None for s in slots[team]):
             d = [np.linalg.norm(slots[team][i][1] - p0) + 2.0 * (t0 - slots[team][i][0]) for i in free]
             i = free[int(np.argmin(d))]
-            if abs(d[0] - d[1]) < 1.5:
-                swaps_risk += 1
+            close_calls += abs(d[0] - d[1]) < 1.5
         else:
             i = free[0]
         slots[team][i] = (tr.dets[-1].t, tr.dets[-1].court)
         out[tr.id] = f"{team}{i + 1}"
-    level = "Medium" if swaps_risk <= 2 else "Low"
-    return out, level
+    return out, ("Medium" if close_calls <= 2 else "Low")
 
 
 # ---------------- movement ----------------
 
 def movement(tracks, pid: dict[int, str]) -> dict[str, dict]:
-    """Distance / top speed / coverage per player from unclipped feet positions, smoothed."""
-    per = defaultdict(list)
+    """Distance / top speed / coverage per player, computed per track (never across two
+    tracks' positions) from unclipped feet, smoothed, then summed per player."""
+    per = defaultdict(lambda: {"dist": 0.0, "speeds": [], "pos": []})
     for tr in tracks:
         p = pid.get(tr.id)
-        if p:
-            per[p] += [(d.t, d.court, d.clipped) for d in tr.dets]
-    out = {}
-    for p, rows in per.items():
-        rows.sort(key=lambda r: r[0])
-        t = np.array([r[0] for r in rows]); xy = np.array([r[1] for r in rows]); ok = ~np.array([r[2] for r in rows])
-        t, xy = t[ok], xy[ok]
-        if len(t) < 10:
-            out[p] = {"distance_m": None, "top_speed_kmh": None, "coverage_pct": None, "positions": xy}
+        if not p:
             continue
-        # median smoothing (detector jitter), then distance only across steps <= 0.5 s
+        rows = [(d.t, d.court) for d in tr.dets if not d.clipped]
+        if len(rows) < 5:
+            continue
+        t = np.array([r[0] for r in rows]); xy = np.array([r[1] for r in rows])
         k = 5
         xs = np.array([np.median(xy[max(0, i - k // 2):i + k // 2 + 1], axis=0) for i in range(len(xy))])
         dt = np.diff(t); step = np.linalg.norm(np.diff(xs, axis=0), axis=1)
         good = (dt > 0) & (dt <= 0.5)
-        dist = float(step[good].sum())
-        # speed over ~0.6 s spans (not frame to frame: detector jitter inflates single steps)
-        sp = []
+        per[p]["dist"] += float(step[good].sum())
         j = 0
-        for i in range(len(t)):
+        for i in range(len(t)):  # speed over ~0.6 s spans: frame-to-frame jitter inflates single steps
             while j < len(t) and t[j] - t[i] < 0.6:
                 j += 1
-            if j < len(t) and t[j] - t[i] <= 0.9:
-                seg = slice(i, j + 1)
-                if np.all(np.diff(t[seg]) <= 0.5):
-                    sp.append(np.linalg.norm(xs[j] - xs[i]) / (t[j] - t[i]))
-        top = float(np.percentile(sp, 95)) * 3.6 if len(sp) > 20 else None
-        half = xs[:, 1] < NET_Y
+            if j < len(t) and t[j] - t[i] <= 0.9 and np.all(np.diff(t[i:j + 1]) <= 0.5):
+                per[p]["speeds"].append(np.linalg.norm(xs[j] - xs[i]) / (t[j] - t[i]))
+        per[p]["pos"].append(xs)
+    out = {}
+    half_cells = (W_D / 0.5) * (NET_Y / 0.5)
+    for p, m in per.items():
+        xs = np.vstack(m["pos"]) if m["pos"] else np.zeros((0, 2))
         cells = {(int(x // 0.5), int(y // 0.5)) for x, y in xs if 0 <= x <= W_D and 0 <= y <= L}
-        half_cells = (W_D / 0.5) * (NET_Y / 0.5)
-        out[p] = {"distance_m": round(dist, 1), "top_speed_kmh": round(min(top, 30.0), 1) if top else None,
-                  "coverage_pct": round(100 * min(1.0, len(cells) / half_cells), 1), "positions": xs,
-                  "far_share": float(half.mean())}
+        sp = m["speeds"]
+        top = float(np.percentile(sp, 95)) * 3.6 if len(sp) > 20 else None
+        out[p] = {"distance_m": round(m["dist"], 1) if len(xs) >= 10 else None,
+                  "top_speed_kmh": round(min(top, 30.0), 1) if top else None,
+                  "coverage_pct": round(100 * min(1.0, len(cells) / half_cells), 1) if len(xs) >= 10 else None,
+                  "positions": xs}
     return out
 
 

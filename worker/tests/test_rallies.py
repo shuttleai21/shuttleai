@@ -56,3 +56,27 @@ def test_zone_is_from_players_own_view():
     assert A.zone((0.3, 12.5)) == "rear_left"       # near side, left as they face the net
     assert A.zone((0.3, 0.9)) == "rear_right"       # far side: their left is our right
     assert A.zone((3.0, 6.0)) == "front_centre"
+
+
+class _D:
+    def __init__(self, t, y):
+        self.t, self.court, self.clipped = t, np.array([3.0, y]), False
+
+
+class _T:
+    def __init__(self, id_, t0, t1, y):
+        self.id = id_
+        self.dets = [_D(t, y) for t in np.arange(t0, t1, 0.2)]
+
+
+def test_player_ids_never_share_a_slot_at_the_same_time():
+    # three simultaneous far-side tracks for team T: the third is a duplicate and gets no id
+    tracks = [_T(1, 0, 10, 3.0), _T(2, 0, 10, 4.0), _T(3, 2, 6, 3.5), _T(4, 10.5, 20, 3.1)]
+    pid, _ = A.player_ids(tracks, {1: "T", 2: "T", 3: "T", 4: "T"})
+    assert pid[1] != pid[2] and 3 not in pid and pid[4] in ("T1", "T2")
+
+
+def test_distance_is_summed_per_track_not_across_tracks():
+    a, b = _T(1, 0, 10, 2.0), _T(2, 0, 10, 10.0)   # two players standing still on opposite halves
+    mov = A.movement([a, b], {1: "T1", 2: "T1"})     # even if wrongly given the same id
+    assert mov["T1"]["distance_m"] < 0.5

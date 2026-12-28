@@ -30,7 +30,8 @@ DET_FILE = "rtmlib/yolox_m_8xb8-300e_humanart-c2c7a14a.onnx"
 class Detector:
     def __init__(self, providers=None):
         import onnxruntime as ort
-        self.sess = ort.InferenceSession(str(MODELS / DET_FILE), providers=providers or ort.get_available_providers())
+        from .shuttle import providers as default_providers
+        self.sess = ort.InferenceSession(str(MODELS / DET_FILE), providers=providers or default_providers())
 
     def __call__(self, img: np.ndarray, thr: float = 0.35) -> np.ndarray:
         """img BGR -> (N, 5) boxes x1,y1,x2,y2,score for people."""

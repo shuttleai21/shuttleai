@@ -37,10 +37,18 @@ class ShuttleTrack:
                 "conf": [round(float(c), 3) for c in self.conf]}
 
 
-def _session(name: str, providers=None):
+def providers() -> list[str]:
+    """CUDA then CPU. Not TensorRT: it is listed first on RunPod images but builds engines for
+    minutes on first use, which a serverless cold start can't afford."""
+    import onnxruntime as ort
+    have = ort.get_available_providers()
+    return [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in have]
+
+
+def _session(name: str, providers_=None):
     import onnxruntime as ort
     p = MODELS / "tracknetv3" / name
-    return ort.InferenceSession(str(p), providers=providers or ort.get_available_providers())
+    return ort.InferenceSession(str(p), providers=providers_ or providers())
 
 
 def frames_rgb(path: str, t0: float, dur: float | None, size=(TW, TH)):
