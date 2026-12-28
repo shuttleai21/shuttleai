@@ -13,7 +13,7 @@ Status key: ✅ filled by Claude (needs SME confirm) · 🟡 partial / low confi
 | court.json (keypoints + 2 held-out net-post bases) | ✅ | fitted on the player-free background; post bases labelled by eye; near baseline out of frame. Fit error on held-out posts: 3.6 px / 0.4 px (labelled on an unmarked zoom) |
 | frames/players.jsonl (50 frames) | ⬜ | partner identity (T1 vs T2) is the key check |
 | frames/shuttle.jsonl (~300 frames) | ⬜ | include blurred frames and top-of-frame exits |
-| shots.jsonl (10 rallies, ~80 hits) | ⬜ | hit frame ±3, hitter, shot type, zones |
+| shots.jsonl (10 rallies, ~80 hits) | 🟡 | `shots.prelabel.jsonl`: 11 rallies + their hits from the pipeline (windows 380–440 s, 1640–1805 s), all needs_sme. Correct hit times (±3 frames), hitter, type; add missed hits/serves. Corrections = the hit-accuracy measurement |
 | observations.jsonl (coach view) | ⬜ | SME only |
 
 ## Parked: additional matches (scope depends on SME availability and the gaps v0 reveals)
