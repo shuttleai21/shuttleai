@@ -7,7 +7,9 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 from runpod_client import RunPod  # noqa: E402
 
-rp = RunPod(os.environ["RUNPOD_API_KEY"], os.environ.get("RUNPOD_ENDPOINT_ID", "qmb7beluvdxqdu"))
+eid = os.environ["RUNPOD_TEASER_ENDPOINT_ID"] if "--cpu" in sys.argv else os.environ.get("RUNPOD_ENDPOINT_ID", "qmb7beluvdxqdu")
+sys.argv = [a for a in sys.argv if a != "--cpu"]
+rp = RunPod(os.environ["RUNPOD_API_KEY"], eid)
 h = rp.health()
 w, j = h.get("workers", {}), h.get("jobs", {})
 print("workers:", json.dumps(w))

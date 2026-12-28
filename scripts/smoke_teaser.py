@@ -23,7 +23,8 @@ FULL = "--full" in sys.argv
 BENCH = "--bench" in sys.argv   # ~2 min: where does the time go, and is CUDA really used?
 e = os.environ
 r2 = R2(e["R2_ACCOUNT_ID"], e["R2_ACCESS_KEY_ID"], e["R2_SECRET_ACCESS_KEY"], e.get("R2_BUCKET", "shuttleai-uploads"))
-rp = RunPod(e["RUNPOD_API_KEY"], e.get("RUNPOD_ENDPOINT_ID", "qmb7beluvdxqdu"))
+CPU = "--cpu" in sys.argv   # teaser on the CPU endpoint (needs RUNPOD_TEASER_ENDPOINT_ID)
+rp = RunPod(e["RUNPOD_API_KEY"], e["RUNPOD_TEASER_ENDPOINT_ID"] if CPU else e.get("RUNPOD_ENDPOINT_ID", "qmb7beluvdxqdu"))
 key = f"smoke/{int(time.time())}-{video.name}"
 
 print(f"1/4 upload {video.stat().st_size / 1e6:.0f} MB -> R2 {key}")
