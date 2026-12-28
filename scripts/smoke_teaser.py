@@ -5,6 +5,7 @@ Standard library only. Keys come from your environment (never from files or chat
     export R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_BUCKET=shuttleai-uploads
     export RUNPOD_API_KEY=... RUNPOD_ENDPOINT_ID=qmb7beluvdxqdu
     python3 scripts/smoke_teaser.py ~/shuttleAI/test-videos/u11-sf.mp4
+    python3 scripts/smoke_teaser.py ~/shuttleAI/test-videos/u11-sf.mp4 --full   # full report on the GPU
 """
 import json
 import os
@@ -18,6 +19,7 @@ from r2 import R2  # noqa: E402
 from runpod_client import RunPod  # noqa: E402
 
 video = Path(sys.argv[1]).expanduser()
+FULL = "--full" in sys.argv
 e = os.environ
 r2 = R2(e["R2_ACCOUNT_ID"], e["R2_ACCESS_KEY_ID"], e["R2_SECRET_ACCESS_KEY"], e.get("R2_BUCKET", "shuttleai-uploads"))
 rp = RunPod(e["RUNPOD_API_KEY"], e.get("RUNPOD_ENDPOINT_ID", "qmb7beluvdxqdu"))
@@ -31,13 +33,18 @@ with open(video, "rb") as f:
     urllib.request.urlopen(req, timeout=1800).read()
 print(f"    done in {time.time() - t:.0f}s; R2 reports {r2.head_size(key)} bytes")
 
-print("2/4 submit teaser to RunPod")
+print(f"2/4 submit {'FULL report' if FULL else 'teaser'} to RunPod")
 payload = {"mode": "teaser", "job_id": "smoke", "source": {"kind": "url", "ref": r2.url("GET", key, 3 * 3600)},
            "object_key": key,
            "format": {"discipline": "doubles", "points_per_game": 15, "cap": 17, "games_to_win": 2},
            "teams": {"T": {"label": "Teal pair", "colour": "teal", "players": [{"id": "T1", "label": "T1"}, {"id": "T2", "label": "T2"}]},
                      "O": {"label": "Red pair", "colour": "red", "players": [{"id": "O1", "label": "O1"}, {"id": "O2", "label": "O2"}]}},
-           "coached": "T", "our_row": "top", "user_finals": {"3": {"T": 15, "O": 17}}}
+           "coached": "T", "our_row": "top", "user_finals": {"3": {"T": 15, "O": 17}},
+           # one teal (our) player on the far side at 400 s, as the web app's tap would send it
+           "our_tap": {"t": 400.0, "x": 640, "y": 330}}
+if FULL:
+    payload["mode"] = "full"
+    payload["overlay_put_url"] = r2.url("PUT", key + ".overlay.json", 3 * 3600)
 rid = rp.submit(payload)
 print(f"    run id {rid}")
 
@@ -55,13 +62,20 @@ print(f" {st['status']} after {time.time() - t:.0f}s (delay {st.get('delayTime',
 out = st.get("output") or {}
 if st.get("error"):
     out["runpod_error"] = st["error"]
-dest = Path(__file__).resolve().parents[1] / "eval" / "smoke_teaser_report.json"
+dest = Path(__file__).resolve().parents[1] / "eval" / ("smoke_full_report.json" if FULL else "smoke_teaser_report.json")
 dest.write_text(json.dumps(out, indent=1))
 print(f"4/4 saved {dest}")
 if "report" in out:
     s = out["report"]["score"]
     print("    games:", [(g["T"], g["O"]) for g in s["games"]], "winner:", s["winner"], "points:", len(s["points"]))
     print("    insights:", [i["title"] for i in out["report"]["insights"]])
+    if FULL:
+        rep = out["report"]
+        print("    stages:", {k: (v["status"], v.get("seconds"), v.get("metric")) for k, v in rep["quality"]["stages"].items()})
+        rs = rep.get("rallies") or []
+        print("    rallies:", len(rs), "tracked:", sum(1 for r in rs if not r["excluded"]),
+              "players:", [(p["id"], p["distance_m"], p["top_speed_kmh"], p["shots"]) for p in rep.get("players") or []])
+        print("    overlay object:", key + ".overlay.json", r2.head_size(key + ".overlay.json"), "bytes")
 else:
     print("    failure:", out.get("failure"))
     print("    runpod error:", str(out.get("runpod_error", ""))[:1500])

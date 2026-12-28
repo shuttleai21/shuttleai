@@ -12,3 +12,4 @@ eval/metrics.json
 .DS_Store
 eval/smoke_teaser_report.json
 eval/web_e2e/
+eval/smoke_full_report.json
