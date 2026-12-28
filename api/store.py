@@ -24,9 +24,9 @@ class MemoryStore:
     def set(self, key: str, value: dict, ttl: int) -> None:
         self._d[key] = (time.time() + ttl, json.dumps(value))
 
-    def incr(self, key: str, ttl: int) -> int:
+    def incr(self, key: str, ttl: int, by: int = 1) -> int:
         v = self._alive(key)
-        n = (int(v[1]) if v else 0) + 1
+        n = (int(v[1]) if v else 0) + by
         self._d[key] = (v[0] if v else time.time() + ttl, str(n))
         return n
 
@@ -43,8 +43,8 @@ class RedisStore:
     def set(self, key, value, ttl):
         self.r.set(key, json.dumps(value), ex=ttl)
 
-    def incr(self, key, ttl):
+    def incr(self, key, ttl, by=1):
         p = self.r.pipeline()
-        p.incr(key)
+        p.incrby(key, by)
         p.expire(key, ttl, nx=True)
         return int(p.execute()[0])

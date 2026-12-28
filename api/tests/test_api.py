@@ -147,3 +147,59 @@ def test_crash_reports_generic_failure():
     j = call(app, "GET", f"/jobs/{jid}")[1]
     assert j["status"] == "failed" and j["error"]["code"] == "worker_failed"
     assert "Traceback" not in json.dumps(j)  # internals never reach the user
+
+
+def _ready_job(app, r2, rp):
+    jid = call(app, "POST", "/jobs", NEW)[1]["job_id"]
+    r2.objects[_job_key(app, jid)] = 1000
+    call(app, "POST", f"/jobs/{jid}/start", START)
+    rp.state["rp-1"] = {"id": "rp-1", "status": "COMPLETED", "output": {"report": {"schema_version": "2.0"}}}
+    assert call(app, "GET", f"/jobs/{jid}")[1]["status"] == "teaser_ready"
+    return jid
+
+
+def test_coupon_unlock_runs_full_with_same_params():
+    app, r2, rp = make(coupons={"TESTER": 2})
+    jid = _ready_job(app, r2, rp)
+    assert call(app, "POST", f"/jobs/{jid}/unlock", {"coupon": "nope"})[0] == 400
+    st, j = call(app, "POST", f"/jobs/{jid}/unlock", {"coupon": " tester "})
+    assert st == 202 and j["unlocked"] == {"via": "coupon"} and j["full_status"] == "queued"
+    full, hook = rp.submitted[-1]
+    teaser = rp.submitted[0][0]
+    assert full["mode"] == "full" and full["source"]["ref"].startswith("https://r2.test/GET/")
+    assert {k: full[k] for k in ("format", "teams", "our_row", "user_finals")} == {k: teaser[k] for k in ("format", "teams", "our_row", "user_finals")}
+    assert call(app, "POST", f"/jobs/{jid}/unlock", {"coupon": "TESTER"})[0] == 200  # idempotent
+    assert len(rp.submitted) == 2
+    rp.state["rp-2"] = {"id": "rp-2", "status": "COMPLETED", "output": {"report": {"schema_version": "2.0", "job": {"stage": "full"}}}}
+    j = call(app, "GET", f"/jobs/{jid}")[1]
+    assert j["full_status"] == "ready" and j["full_report"]["job"]["stage"] == "full"
+    assert "coupon" not in j  # the code itself never comes back
+
+
+def test_coupon_cap_and_refund_when_full_not_available():
+    app, r2, rp = make(coupons={"ONE": 1})
+    a = _ready_job(app, r2, rp)
+    assert call(app, "POST", f"/jobs/{a}/unlock", {"coupon": "ONE"})[0] == 202
+    # worker has no full mode yet -> unavailable, coupon use refunded
+    rp.state["rp-2"] = {"id": "rp-2", "status": "COMPLETED", "output": {"failure": {"code": "unknown_mode", "detail": ""}}}
+    j = call(app, "GET", f"/jobs/{a}")[1]
+    assert j["full_status"] == "unavailable" and "development" in j["full_error"]["message"] and "unlocked" not in j
+    # refunded: the single-use coupon works again (here, on the same job)
+    assert call(app, "POST", f"/jobs/{a}/unlock", {"coupon": "ONE"})[0] == 202
+    # now used up for anyone else
+    app2_job = a
+    rp.state["rp-3"] = {"id": "rp-3", "status": "IN_PROGRESS"}
+    assert call(app, "GET", f"/jobs/{app2_job}")[1]["full_status"] == "running"
+
+
+def test_coupon_needs_ready_teaser_and_limits_guessing():
+    app, r2, rp = make(coupons={"X1": 5})
+    jid = call(app, "POST", "/jobs", NEW)[1]["job_id"]
+    assert call(app, "POST", f"/jobs/{jid}/unlock", {"coupon": "X1"})[0] == 409
+    ready = _ready_job(app, r2, rp)
+    codes = [call(app, "POST", f"/jobs/{ready}/unlock", {"coupon": f"GUESS{i}"}, ip="7.7.7.7")[0] for i in range(11)]
+    assert codes[:10] == [400] * 10 and codes[10] == 429
+
+
+def test_parse_coupons():
+    assert appmod._parse_coupons("a:3, B2 :1,bad,c:x,") == {"A": 3, "B2": 1}

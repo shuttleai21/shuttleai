@@ -44,6 +44,8 @@ class Settings:
     public_api_url: str | None = None
     webhook_secret: str | None = None
     turnstile_secret: str | None = None
+    coupons: dict[str, int] = field(default_factory=dict)  # CODE -> max uses (testers; Razorpay later)
+    coupon_tries_per_ip_per_day: int = 10
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -57,6 +59,7 @@ class Settings:
             public_api_url=e.get("PUBLIC_API_URL"),
             webhook_secret=e.get("WEBHOOK_SECRET"),
             turnstile_secret=e.get("TURNSTILE_SECRET"),
+            coupons=_parse_coupons(e.get("COUPONS", "")),
         )
         if s.app_env == "prod":
             missing = [k for k in ("REDIS_URL", "TURNSTILE_SECRET", "WEBHOOK_SECRET", "PUBLIC_API_URL",
@@ -75,6 +78,10 @@ class CreateJob(BaseModel):
     content_type: str
     consent: bool
     turnstile_token: str | None = None
+
+
+class Unlock(BaseModel):
+    coupon: str = Field(min_length=3, max_length=40)
 
 
 class Team(BaseModel):
@@ -130,7 +137,8 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
             return None, err("bad_request", 400, msg)
 
     def public(job: dict) -> dict:
-        keep = ("id", "status", "created_at", "expires_at", "report", "error", "stage_note")
+        keep = ("id", "status", "created_at", "expires_at", "report", "error", "unlocked",
+                "full_status", "full_report", "full_error")
         return {k: job[k] for k in keep if k in job}
 
     async def health(req):
@@ -180,16 +188,68 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
         if store.incr(f"cap:{day}", DAY) > settings.jobs_per_day:  # GPU spend cap
             return err("busy", 503, "We've hit today's analysis limit. Please try again tomorrow.")
         payload = teaser_payload(job, data, r2.url("GET", job["object_key"], 3 * 3600))
-        hook = (f"{settings.public_api_url.rstrip('/')}/webhooks/runpod/{settings.webhook_secret}"
-                if settings.public_api_url and settings.webhook_secret else None)
         try:
-            run_id = runpod.submit(payload, webhook=hook)
+            run_id = runpod.submit(payload, webhook=hook_url())
         except Exception:  # noqa: BLE001
             return err("worker_unavailable", 502, "Analysis service unavailable, try again shortly.")
-        job.update(status="queued", runpod_id=run_id, last_poll=0)
+        job.update(status="queued", runpod_id=run_id, last_poll=0,
+                   params={k: v for k, v in payload.items() if k not in ("source", "mode")})
         store.set(f"job:{job['id']}", job, TTL)
-        store.set(f"rp:{run_id}", {"job_id": job["id"]}, TTL)
+        store.set(f"rp:{run_id}", {"job_id": job["id"], "kind": "teaser"}, TTL)
         return JSONResponse(public(job), status_code=202)
+
+    async def unlock_job(req: Request):
+        job = store.get(f"job:{req.path_params['job_id']}")
+        if not job:
+            return err("not_found", 404)
+        if job.get("unlocked"):
+            return JSONResponse(public(job))  # idempotent
+        if job["status"] != "teaser_ready":
+            return err("not_ready", 409, "The preview has to finish first.")
+        data, bad = await body(req, Unlock)
+        if bad:
+            return bad
+        day = now().strftime("%Y%m%d")
+        if store.incr(f"rl:coupon:{client_ip(req)}:{day}", DAY) > settings.coupon_tries_per_ip_per_day:
+            return err("rate_limited", 429, "Too many coupon attempts today.")
+        code = data.coupon.strip().upper()
+        cap = settings.coupons.get(code)
+        if not cap:
+            return err("invalid_coupon", 400, "That coupon code isn't valid.")
+        if store.incr(f"coupon:{code}:used", 365 * DAY) > cap:
+            store.incr(f"coupon:{code}:used", 365 * DAY, by=-1)
+            return err("coupon_used_up", 410, "That coupon has been fully used.")
+        payload = {**job["params"], "mode": "full", "source": {"kind": "url", "ref": r2.url("GET", job["object_key"], 3 * 3600)}}
+        try:
+            run_id = runpod.submit(payload, webhook=hook_url())
+        except Exception:  # noqa: BLE001
+            store.incr(f"coupon:{code}:used", 365 * DAY, by=-1)
+            return err("worker_unavailable", 502, "Analysis service unavailable, try again shortly. Your coupon wasn't used.")
+        job.update(unlocked={"via": "coupon"}, coupon=code, full_status="queued", full_runpod_id=run_id, full_last_poll=0)
+        store.set(f"job:{job['id']}", job, TTL)
+        store.set(f"rp:{run_id}", {"job_id": job["id"], "kind": "full"}, TTL)
+        return JSONResponse(public(job), status_code=202)
+
+    def apply_full(job: dict, st: dict) -> dict:
+        s = st.get("status")
+        if s == "IN_QUEUE":
+            job["full_status"] = "queued"
+        elif s == "IN_PROGRESS":
+            job["full_status"] = "running"
+        elif s == "COMPLETED" and "report" in (st.get("output") or {}):
+            job.update(full_status="ready", full_report=st["output"]["report"])
+        elif s in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
+            code = ((st.get("output") or {}).get("failure") or {}).get("code", "worker_failed")
+            job.update(full_status="unavailable" if code == "unknown_mode" else "failed", full_error=_full_error(code))
+            if job.get("coupon"):  # nothing delivered: give the coupon use back
+                store.incr(f"coupon:{job['coupon']}:used", 365 * DAY, by=-1)
+                job["coupon_refunded"] = True
+                job.pop("unlocked", None)
+        return job
+
+    def hook_url():
+        return (f"{settings.public_api_url.rstrip('/')}/webhooks/runpod/{settings.webhook_secret}"
+                if settings.public_api_url and settings.webhook_secret else None)
 
     def apply_result(job: dict, st: dict) -> dict:
         s = st.get("status")
@@ -218,6 +278,13 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
                 pass
             job["last_poll"] = time.time()
             store.set(f"job:{job['id']}", job, TTL)
+        if job.get("full_status") in ("queued", "running") and time.time() - job.get("full_last_poll", 0) > 3:
+            try:
+                job = apply_full(job, runpod.status(job["full_runpod_id"]))
+            except Exception:  # noqa: BLE001
+                pass
+            job["full_last_poll"] = time.time()
+            store.set(f"job:{job['id']}", job, TTL)
         return JSONResponse(public(job))
 
     async def runpod_webhook(req: Request):
@@ -228,7 +295,9 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
         if not ref:
             return JSONResponse({"ok": True})  # unknown or expired: ack so RunPod stops retrying
         job = store.get(f"job:{ref['job_id']}")
-        if job and job["status"] in ("queued", "running"):
+        if job and ref.get("kind") == "full" and job.get("full_status") in ("queued", "running"):
+            store.set(f"job:{job['id']}", apply_full(job, st), TTL)
+        elif job and ref.get("kind", "teaser") == "teaser" and job["status"] in ("queued", "running"):
             store.set(f"job:{job['id']}", apply_result(job, st), TTL)
         return JSONResponse({"ok": True})
 
@@ -237,6 +306,7 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
         Route("/jobs", create_job, methods=["POST"]),
         Route("/jobs/{job_id}", get_job),
         Route("/jobs/{job_id}/start", start_job, methods=["POST"]),
+        Route("/jobs/{job_id}/unlock", unlock_job, methods=["POST"]),
         Route("/webhooks/runpod/{secret}", runpod_webhook, methods=["POST"]),
     ]
     mw = [Middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=["GET", "POST"],
@@ -267,6 +337,24 @@ def _user_error(code: str) -> dict:
         "fetch_failed": "We couldn't read the uploaded file. Try re-uploading it.",
     }.get(code, "Analysis failed. You were not charged.")
     return {"code": code, "message": msg}
+
+
+def _full_error(code: str) -> dict:
+    if code == "unknown_mode":
+        return {"code": code, "message": "The full report is still in development. Your coupon wasn't used; "
+                                         "try again once it's live."}
+    return {"code": code, "message": "The full analysis failed. Your coupon wasn't used."}
+
+
+def _parse_coupons(raw: str) -> dict[str, int]:
+    """COUPONS="TESTER10:10,COACH:3" -> {"TESTER10": 10, "COACH": 3}. Set in Render, never in git."""
+    out = {}
+    for part in raw.split(","):
+        if ":" in part:
+            code, n = part.rsplit(":", 1)
+            if code.strip() and n.strip().isdigit():
+                out[code.strip().upper()] = int(n)
+    return out
 
 
 def _turnstile_verify(secret: str, token: str | None, ip: str) -> bool:

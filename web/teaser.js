@@ -2,80 +2,135 @@
 // never faked. Items: 1 result · 2 lead chart · 3 game-point conversion · 4 runs/collapses · 5 clip · 6 locked · 16 data quality (short).
 import { h, mmss } from "./lib.js";
 
-export function renderTeaser(doc, { file } = {}) {
-  const T = doc.teams.T, O = doc.teams.O, us = doc.coached || "T", them = us === "T" ? "O" : "T";
+export function renderTeaser(doc, { file, unlock } = {}) {
+  const us = doc.coached || "T", them = us === "T" ? "O" : "T";
   const name = (k) => doc.teams[k].label;
+  const snap = snapshotFacts(doc);
+  const clip = (doc.clips || [])[0];
   const out = [];
 
-  // 1 · result
-  const s = doc.score;
-  if (s) {
-    const won = s.winner === us, verdict = s.winner ? `${name(s.winner)} won ${gamesWon(s, s.winner)}–${gamesWon(s, s.winner === "T" ? "O" : "T")}` : "Result incomplete";
-    out.push(h("section", { class: "card result" },
-      h("div", { class: "eyebrow" }, "Result"),
-      h("div", { class: "who" }, verdict),
-      h("div", { class: "games" }, s.games.map((g) => h("span", { class: `game ${g.winner === us ? "won" : g.winner ? "lost" : ""}` },
-        `G${g.game} ${g[us]}–${g[them]}`))),
-      h("div", { class: "row small muted" }, swatch(us), name(us), h("span", { class: "faint" }, "vs"), swatch(them), name(them),
-        won ? null : null),
-      coverageNotes(doc)));
-  }
+  // ---- snapshot: everything that matters, above the fold ----
+  const watch = clip ? h("button", { class: "btn", type: "button", onclick: () => {
+    const d = document.getElementById("clip"); d.open = true; d.scrollIntoView({ behavior: "smooth" });
+    const v = d.querySelector("video"); if (v) v.play().catch(() => {});
+  } }, `▶ Watch the costliest rally`) : null;
+  out.push(h("section", { class: "card snapshot", id: "snapshot" },
+    h("div", { class: "row" }, h("span", { class: "eyebrow" }, "Match snapshot"), h("span", { class: "push" }), resultChip(doc, us, them, name)),
+    snap.hook ? h("h1", { class: "hook" }, snap.hook.title) : null,
+    snap.hook && snap.hookLine ? h("p", { class: "hook-line" }, snap.hookLine) : null,
+    h("div", { class: "tiles" }, snap.tiles.map((t) => h("div", { class: `tile ${t.tone || ""}` }, h("b", {}, t.value), h("span", {}, t.label)))),
+    snap.spark ? sparkline(doc, us, them) : null,
+    h("div", { class: "row actions" }, watch,
+      h("button", { class: "btn", type: "button", onclick: () => shareSnapshot(doc, snap) }, "⤓ Save image"),
+      h("button", { class: "btn", type: "button", onclick: () => printAll() }, "PDF")),
+    h("a", { class: "btn btn-primary btn-lg cta", href: "#unlock", onclick: (e) => { e.preventDefault();
+      const d = document.getElementById("unlock"); d.open = true; d.scrollIntoView({ behavior: "smooth" }); } },
+      "Unlock the full report")));
 
-  // insights (teaser tier) with evidence
+  // ---- details, folded ----
   const ins = (doc.insights || []).filter((i) => i.tier === "teaser");
-  if (ins.length) {
-    out.push(h("section", { class: "col" }, h("div", { class: "eyebrow" }, "What the scoreboard says"),
-      ins.map((i) => h("article", { class: `card insight ${i.priority ? "priority" : ""}` },
-        h("div", { class: "row" }, i.priority ? h("span", { class: "tag-crit" }, "PRIORITY") : null, confChip(i.conf)),
-        h("h2", {}, i.title),
-        h("div", { class: "col" }, i.evidence.map((e) => h("div", { class: "ev" },
-          h("span", { class: `ev-tag ev-${e.kind}` }, EV[e.kind] || e.kind.toUpperCase()), h("span", {}, e.text)))),
-        i.anchors && i.anchors.length ? h("div", { class: "small faint mono" }, "At ", i.anchors.map(mmss).join(" · ")) : null))));
-  }
+  if (ins.length) out.push(fold("insights", `What the scoreboard says · ${ins.length}`, true,
+    ins.map((i) => h("article", { class: `insight ${i.priority ? "priority" : ""}` },
+      h("div", { class: "row" }, i.priority ? h("span", { class: "tag-crit" }, "PRIORITY") : null, confChip(i.conf)),
+      h("h2", {}, i.title),
+      h("div", { class: "col" }, i.evidence.map((e) => h("div", { class: "ev" },
+        h("span", { class: `ev-tag ev-${e.kind}` }, EV[e.kind] || e.kind.toUpperCase()), h("span", {}, e.text)))),
+      i.anchors && i.anchors.length ? h("div", { class: "small faint mono" }, "At ", i.anchors.map(mmss).join(" · ")) : null))));
 
-  // 2 · lead chart, 3 · game-point conversion
-  if (s && s.points && s.points.length) out.push(leadChart(doc, us, them));
-  const m = doc.momentum;
-  if (m) out.push(closing(m, us, them, name));
-
-  // 4 · runs and collapses
-  if (m && (m.runs.length || m.lead_collapses.length)) {
-    out.push(h("section", { class: "card" }, h("h2", {}, "Momentum swings"),
-      h("div", { class: "col" },
-        m.runs.slice().sort((a, b) => b.length - a.length).slice(0, 4).map((r) => h("div", { class: "row" },
-          swatch(r.team), h("b", {}, `${r.length}-point run`), h("span", { class: "muted" }, `by ${name(r.team)} in game ${r.game}, from ${r.from_score[r.team]}–${r.from_score[r.team === "T" ? "O" : "T"]}`),
-          r.t_start != null ? h("span", { class: "faint mono small" }, mmss(r.t_start)) : null)),
-        m.lead_collapses.map((c) => h("div", { class: "row" }, h("span", { class: "tag-crit" }, "LEAD LOST"),
-          h("span", {}, `${name(c.team)} led by ${c.peak_lead} in game ${c.game}; ${name(c.team === "T" ? "O" : "T")} won ${c.lost_points} of the next ${c.of_points}.`))))));
-  }
-
-  // 5 · the clip that cost the most
-  const clip = (doc.clips || [])[0];
+  const s = doc.score, m = doc.momentum;
+  if (s && s.points && s.points.length) out.push(fold("chart", "Lead after every point", false, inner(leadChart(doc, us, them))));
+  if (m) out.push(fold("closing", "Closing out games", false, inner(closing(m, us, them, name))));
+  if (m && (m.runs.length || m.lead_collapses.length)) out.push(fold("momentum", "Momentum swings", false,
+    m.runs.slice().sort((a, b) => b.length - a.length).slice(0, 4).map((r) => h("div", { class: "row" },
+      swatch(r.team), h("b", {}, `${r.length}-point run`),
+      h("span", { class: "muted" }, `by ${name(r.team)} in game ${r.game}, from ${r.from_score[r.team]}–${r.from_score[r.team === "T" ? "O" : "T"]}`),
+      r.t_start != null ? h("span", { class: "faint mono small" }, mmss(r.t_start)) : null)),
+    m.lead_collapses.map((c) => h("div", { class: "row" }, h("span", { class: "tag-crit" }, "LEAD LOST"),
+      h("span", {}, `${name(c.team)} led by ${c.peak_lead} in game ${c.game}; ${name(c.team === "T" ? "O" : "T")} won ${c.lost_points} of the next ${c.of_points}.`)))));
   if (clip) {
-    const block = h("section", { class: "card" }, h("h2", {}, "The rally that cost the most"),
-      h("div", { class: "muted" }, `${clip.reason} · ${mmss(clip.t_start)}–${mmss(clip.t_end)} in your video`));
+    const kids = [h("div", { class: "muted" }, `${clip.reason} · ${mmss(clip.t_start)}–${mmss(clip.t_end)} in your video`)];
     if (file) {
       const v = h("video", { controls: true, playsinline: true, preload: "metadata" });
       v.src = `${URL.createObjectURL(file)}#t=${clip.t_start},${clip.t_end}`;
-      block.append(v);
-    } else {
-      block.append(h("div", { class: "hint" }, "Open your video at this time to watch it. (Clips play here only in the tab you uploaded from; we don't keep your video.)"));
-    }
-    out.push(block);
+      kids.push(v);
+    } else kids.push(h("div", { class: "hint" }, "Open your video at this time to watch it. Clips play here only in the tab you uploaded from; we don't keep your video."));
+    out.push(fold("clip", "The rally that cost the most", false, kids));
   }
-
-  // 16 (short) · data quality
-  out.push(quality(doc));
-
-  // 6 · locked
+  out.push(fold("quality", "How sure are we?", false, inner(quality(doc))));
   if (doc.locked && doc.locked.length) {
-    out.push(h("section", { class: "card locked" }, h("h2", {}, "In the full report"),
-      h("ul", {}, doc.locked.map((l) => h("li", {}, l.description))),
-      h("button", { class: "btn btn-primary btn-lg", disabled: true }, "Unlock full report · coming soon"),
-      h("div", { class: "hint" }, "The full report needs player and shuttle tracking on a GPU; it opens with payments shortly.")));
+    out.push(fold("unlock", "Unlock the full report", false,
+      h("ul", { class: "locked" }, doc.locked.map((l) => h("li", {}, l.description))),
+      unlock ? unlock() : null));
   }
   out.push(h("a", { class: "btn", href: "#/", style: "display:inline-flex;align-items:center;justify-content:center;text-decoration:none" }, "Analyse another match"));
   return out;
+}
+
+// Body of a section without its own heading (the fold's summary is the heading).
+function inner(section) { return [...section.childNodes].filter((n) => n.tagName !== "H2"); }
+
+function fold(id, title, open, ...kids) {
+  return h("details", { class: "card fold", id, open: open || null }, h("summary", {}, title), h("div", { class: "col" }, kids));
+}
+
+function resultChip(doc, us, them, name) {
+  const s = doc.score;
+  if (!s) return null;
+  const txt = s.winner ? `${name(s.winner)} won ${gamesWon(s, s.winner)}–${gamesWon(s, s.winner === "T" ? "O" : "T")}` : "Result incomplete";
+  return h("span", { class: "result-line" }, txt, " · ",
+    h("span", { class: "mono" }, s.games.map((g) => `${g[us]}–${g[them]}`).join(", ")));
+}
+
+// The facts the snapshot (and the share image) shows. Only numbers already in the document.
+export function snapshotFacts(doc) {
+  const us = doc.coached || "T", them = us === "T" ? "O" : "T";
+  const name = (k) => doc.teams[k].label;
+  const ins = (doc.insights || []).filter((i) => i.tier === "teaser");
+  const hook = ins.find((i) => i.priority) || ins[0] || null;
+  const hookLine = hook ? (hook.evidence.find((e) => e.kind === "observed") || {}).text : null;
+  const m = doc.momentum, tiles = [];
+  if (m) {
+    const mine = m.game_points.filter((g) => g.team === us);
+    if (mine.length) tiles.push({ value: `${mine.filter((g) => g.converted).length}/${mine.length}`, label: "game & match points converted",
+      tone: mine.filter((g) => g.converted).length / mine.length < 0.5 ? "bad" : "good" });
+    const col = m.lead_collapses.find((c) => c.team === us);
+    if (col) tiles.push({ value: `${col.lost_points} of ${col.of_points}`, label: `points lost after leading by ${col.peak_lead}`, tone: "bad" });
+    const best = (team) => m.runs.filter((r) => r.team === team).reduce((a, r) => Math.max(a, r.length), 0);
+    if (best(us)) tiles.push({ value: `${best(us)}`, label: `best scoring run (${name(us)})`, tone: "good" });
+    if (tiles.length < 3 && best(them)) tiles.push({ value: `${best(them)}`, label: `best run conceded`, tone: "bad" });
+  }
+  return { us, them, hook, hookLine, tiles: tiles.slice(0, 3), spark: !!(doc.score && doc.score.points && doc.score.points.length) };
+}
+
+// One sparkline across all games (lead after every point); thin separators between games.
+function sparkline(doc, us, them) {
+  const pts = doc.score.points, W = 320, H = 54;
+  const leads = pts.map((p) => p.score_after[us] - p.score_after[them]);
+  const max = Math.max(4, ...leads.map(Math.abs));
+  const x = (i) => 2 + (i / Math.max(1, pts.length - 1)) * (W - 4), y = (v) => H / 2 - (v / max) * (H / 2 - 3);
+  const d = leads.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const seps = pts.map((p, i) => (i && p.game !== pts[i - 1].game ? h("svg:line", { x1: x(i), x2: x(i), y1: 0, y2: H, class: "sep" }) : null));
+  return h("div", { class: "spark" },
+    h("svg:svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Lead after every point across the match" },
+      h("svg:line", { x1: 0, x2: W, y1: H / 2, y2: H / 2, class: "axis" }), seps, h("svg:path", { d, class: "us" })),
+    h("div", { class: "row small faint" }, h("span", {}, `${doc.teams[us].label} ahead ↑`), h("span", { class: "push" }), h("span", {}, "lead after every point")));
+}
+
+function printAll() {
+  document.querySelectorAll("details.fold").forEach((d) => { d.dataset.wasOpen = d.open ? "1" : ""; d.open = true; });
+  window.print();
+  setTimeout(() => document.querySelectorAll("details.fold").forEach((d) => { d.open = !!d.dataset.wasOpen; }), 500);
+}
+
+async function shareSnapshot(doc, snap) {
+  const { drawSnapshot } = await import("./snapshot.js");
+  const blob = await drawSnapshot(doc, snap);
+  const file = new File([blob], "shuttleai-snapshot.png", { type: "image/png" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: "Match snapshot · shuttleAI" }); return; } catch { /* cancelled: fall back */ }
+  }
+  const a = h("a", { href: URL.createObjectURL(blob), download: "shuttleai-snapshot.png" });
+  document.body.append(a); a.click(); a.remove();
 }
 
 const EV = { observed: "● OBSERVED", inferred: "◐ INFERRED", interpretation: "INTERPRETATION", rec: "DO THIS" };

@@ -222,14 +222,62 @@ async function jobPage(id) {
     if (job.status === "running") prog.set("running");
     if (job.status === "teaser_ready") {
       prog.finish();
-      await sleep(600); // let the bar visibly reach 100%
-      app.replaceChildren(...renderTeaser(job.report, { file: session.file, jobId: id }));
-      window.scrollTo(0, 0);
+      if (prog.state.started) await sleep(600); // let the bar visibly reach 100%
+      showTeaser(id, job);
       return;
     }
     if (job.status === "failed") { prog.stop(); resetProgress(); return fail(job.error, card); }
     if (job.status === "awaiting_upload") { prog.stop(); resetProgress(); return fail({ message: "This upload never finished. Please start again." }, card); }
     await sleep(3000);
+  }
+}
+
+function showTeaser(id, job) {
+  const unlockBox = h("div", { class: "col" });
+  app.replaceChildren(...renderTeaser(job.report, { file: session.file, jobId: id, unlock: () => unlockBox }));
+  window.scrollTo(0, 0);
+  renderUnlock(id, job, unlockBox);
+}
+
+// Coupon unlock (testers). Razorpay replaces the form later; the full-run flow behind it stays the same.
+function renderUnlock(id, job, box) {
+  if (job.full_status === "queued" || job.full_status === "running") return followFull(id, box);
+  if (job.full_status === "ready") {
+    box.replaceChildren(h("div", { class: "note" }, "Full report ready."));
+    return;
+  }
+  const input = h("input", { type: "text", placeholder: "Coupon code", "aria-label": "Coupon code", autocomplete: "off", maxlength: 40 });
+  const msg = h("div", { class: "hint" }, job.full_error ? job.full_error.message : "Have a tester coupon? Enter it to unlock the full report. Payments open soon.");
+  const btn = h("button", { class: "btn btn-primary", type: "button" }, "Unlock");
+  btn.onclick = async () => {
+    if (!input.value.trim()) return;
+    btn.disabled = true;
+    try {
+      await api(`/jobs/${id}/unlock`, { method: "POST", body: { coupon: input.value.trim() } });
+      followFull(id, box);
+    } catch (e) {
+      msg.textContent = e.message;
+      msg.className = "err";
+      btn.disabled = false;
+    }
+  };
+  input.onkeydown = (e) => e.key === "Enter" && btn.click();
+  box.replaceChildren(h("div", { class: "coupon" }, input, btn), msg);
+}
+
+async function followFull(id, box) {
+  const started = Date.now();
+  const line = h("div", { class: "hint" }, "Full analysis started…");
+  box.replaceChildren(h("div", { class: "bar" }, h("i", { style: "width:100%;opacity:.35" })), line);
+  for (;;) {
+    let job;
+    try { job = await api(`/jobs/${id}`); } catch { await sleep(5000); continue; }
+    const t = mmss((Date.now() - started) / 1000);
+    if (job.full_status === "queued") line.textContent = `Waiting for a GPU worker · ${t}`;
+    else if (job.full_status === "running") line.textContent = `Tracking players and shuttle · ${t}`;
+    else if (job.full_status === "ready") { box.replaceChildren(h("div", { class: "note" }, "Full report ready.")); return; }
+    else return renderUnlock(id, job, box); // unavailable / failed: show why, coupon was refunded
+    await sleep(4000);
   }
 }
 

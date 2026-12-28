@@ -16,7 +16,7 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   const ctx = await browser.newContext({ ...devices['iPhone 13'] });
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  let polls = 0, started = null, created = null, putBytes = 0;
+  let polls = 0, started = null, created = null, putBytes = 0, unlocked = false, fullPolls = 0;
   // Stub Turnstile: renders nothing and hands back a token, like a passed check.
   await page.route('https://challenges.cloudflare.com/**', (r) => r.fulfill({ contentType: 'text/javascript',
     body: 'window.turnstile={render:(el,o)=>setTimeout(()=>o.callback("test-token"),300)};' }));
@@ -27,6 +27,14 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ job_id: 'abc123', upload_url: 'https://r2.test/put', upload_method: 'PUT' }) }); }
     if (m === 'POST' && u.pathname === '/jobs/abc123/start') { started = JSON.parse(route.request().postData());
       return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'abc123', status: 'queued' }) }); }
+    if (m === 'POST' && u.pathname === '/jobs/abc123/unlock') {
+      const code = JSON.parse(route.request().postData()).coupon;
+      if (code.toUpperCase() !== 'TESTER') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'invalid_coupon', message: "That coupon code isn't valid." }) });
+      unlocked = true; return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'abc123', status: 'teaser_ready', full_status: 'queued' }) });
+    }
+    if (u.pathname === '/jobs/abc123' && unlocked) { fullPolls++;
+      const st = fullPolls < 2 ? { full_status: 'running' } : { full_status: 'unavailable', full_error: { code: 'unknown_mode', message: "The full report is still in development. Your coupon wasn't used; try again once it's live." } };
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'abc123', status: 'teaser_ready', report: REPORT, ...st }) }); }
     if (u.pathname === '/jobs/abc123') { polls++;
       const st = polls < 2 ? { id: 'abc123', status: 'queued' } : polls < 4 ? { id: 'abc123', status: 'running' }
         : { id: 'abc123', status: 'teaser_ready', report: REPORT };
@@ -54,13 +62,25 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   await page.waitForSelector('.steps li.now:has-text("Reading the scoreboard")', { timeout: 30000 });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: OUT + '/2c-running.png' });
-  await page.waitForSelector('text=What the scoreboard says', { timeout: 30000 });
+  await page.waitForSelector('#snapshot', { timeout: 30000 });
   clearInterval(sample);
   const monotonic = seen.every((v, i) => i === 0 || v >= seen[i - 1]);
   await page.waitForTimeout(800);
+  await page.screenshot({ path: OUT + '/3-snapshot-fold.png' });            // what a phone shows first
   await page.screenshot({ path: OUT + '/3-teaser.png', fullPage: true });
+  const dl = page.waitForEvent('download', { timeout: 10000 }).catch(() => null);
+  await page.click('text=Save image');
+  const d = await dl; let pngBytes = 0;
+  if (d) { const pth = OUT + '/snapshot.png'; await d.saveAs(pth); pngBytes = fs.statSync(pth).size; }
+  await page.click('text=Unlock the full report');
+  await page.fill('input[aria-label="Coupon code"]', 'wrong'); await page.click('button:has-text("Unlock")');
+  await page.waitForSelector('.err:has-text("isn\'t valid")', { timeout: 5000 });
+  await page.fill('input[aria-label="Coupon code"]', 'tester'); await page.click('button:has-text("Unlock")');
+  await page.waitForSelector('text=still in development', { timeout: 20000 });
+  await page.screenshot({ path: OUT + '/4-coupon.png', fullPage: false });
+  const couponFlow = { pngBytes, fullPolls, unavailableShown: true };
   const xss = await page.evaluate(() => document.querySelectorAll('b').length);
-  console.log(JSON.stringify({ progress: { samples: seen.length, first: seen[0], last: seen[seen.length - 1], monotonic }, created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
-    hasVideo: await page.locator('video').count(), headings: await page.$$eval('h2', (a) => a.map((x) => x.textContent)) }, null, 1));
+  console.log(JSON.stringify({ couponFlow, progress: { samples: seen.length, first: seen[0], last: seen[seen.length - 1], monotonic }, created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
+    hasVideo: await page.locator('video').count(), folds: await page.$$eval('details.fold > summary', (a) => a.map((x) => x.textContent)), hook: await page.$eval('.hook', (e) => e.textContent), tiles: await page.$$eval('.tile', (a) => a.map((x) => x.textContent)) }, null, 1));
   await browser.close(); srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });
