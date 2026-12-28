@@ -17,15 +17,19 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   let polls = 0, started = null, created = null, putBytes = 0;
-  await page.route('https://challenges.cloudflare.com/**', (r) => r.fulfill({ body: '' }));
+  // Stub Turnstile: renders nothing and hands back a token, like a passed check.
+  await page.route('https://challenges.cloudflare.com/**', (r) => r.fulfill({ contentType: 'text/javascript',
+    body: 'window.turnstile={render:(el,o)=>setTimeout(()=>o.callback("test-token"),300)};' }));
   await page.route('https://shuttleai-api.onrender.com/**', async (route) => {
     const u = new URL(route.request().url()), m = route.request().method();
     if (m === 'POST' && u.pathname === '/jobs') { created = JSON.parse(route.request().postData());
+      await new Promise((ok) => setTimeout(ok, 2500)); // server waking up
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ job_id: 'abc123', upload_url: 'https://r2.test/put', upload_method: 'PUT' }) }); }
     if (m === 'POST' && u.pathname === '/jobs/abc123/start') { started = JSON.parse(route.request().postData());
       return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'abc123', status: 'queued' }) }); }
     if (u.pathname === '/jobs/abc123') { polls++;
-      const st = polls < 2 ? { id: 'abc123', status: 'running' } : { id: 'abc123', status: 'teaser_ready', report: REPORT };
+      const st = polls < 2 ? { id: 'abc123', status: 'queued' } : polls < 4 ? { id: 'abc123', status: 'running' }
+        : { id: 'abc123', status: 'teaser_ready', report: REPORT };
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify(st) }); }
     route.fulfill({ status: 404, body: '{}' });
   });
@@ -43,11 +47,20 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   await page.check('input[type=checkbox]');
   await page.screenshot({ path: OUT + '/2-filled.png', fullPage: true });
   await page.click('text=Analyse match');
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: OUT + '/2b-connecting.png' });
+  const seen = [];
+  const sample = setInterval(async () => { try { seen.push(await page.$eval('.progress b', (b) => parseInt(b.textContent))); } catch {} }, 400);
+  await page.waitForSelector('.steps li.now:has-text("Reading the scoreboard")', { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: OUT + '/2c-running.png' });
   await page.waitForSelector('text=What the scoreboard says', { timeout: 30000 });
+  clearInterval(sample);
+  const monotonic = seen.every((v, i) => i === 0 || v >= seen[i - 1]);
   await page.waitForTimeout(800);
   await page.screenshot({ path: OUT + '/3-teaser.png', fullPage: true });
   const xss = await page.evaluate(() => document.querySelectorAll('b').length);
-  console.log(JSON.stringify({ created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
+  console.log(JSON.stringify({ progress: { samples: seen.length, first: seen[0], last: seen[seen.length - 1], monotonic }, created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
     hasVideo: await page.locator('video').count(), headings: await page.$$eval('h2', (a) => a.map((x) => x.textContent)) }, null, 1));
   await browser.close(); srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });

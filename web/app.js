@@ -1,5 +1,6 @@
 import { h, $, api, putFile, mb, mmss } from "./lib.js";
 import { renderTeaser } from "./teaser.js";
+import { Progress, resetProgress } from "./progress.js";
 
 const app = $("#app");
 // The chosen file stays in this tab's memory only, so the teaser clip can play from it. Never stored.
@@ -144,18 +145,18 @@ function uploadPage() {
   async function submit() {
     go.disabled = true;
     err.classList.add("hidden");
-    const bar = h("i"), status = h("div", { class: "hint" }, "Starting…");
-    go.replaceWith(h("div", { class: "col" }, h("div", { class: "bar" }, bar), status));
+    resetProgress();
+    // Expected analysis time: ~3.5 s of worker time per minute of video, plus start-up.
+    const prog = new Progress({ estRunS: Math.max(60, (st.duration || 1800) * 0.055 + 25) });
+    go.replaceWith(prog.el);
+    prog.el.scrollIntoView({ behavior: "smooth", block: "center" }); // on phones the button sits below the fold
     try {
-      status.textContent = "Connecting (the server may take up to a minute to wake)…";
+      prog.set("connect");
       const job = await api("/jobs", { method: "POST", body: {
         filename: st.file.name, size_bytes: st.file.size, content_type: st.file.type || "video/mp4",
         consent: true, turnstile_token: st.token } });
-      status.textContent = "Uploading…";
-      await putFile(job.upload_url, st.file, (p) => {
-        bar.style.width = `${Math.round(p * 100)}%`;
-        status.textContent = `Uploading… ${Math.round(p * 100)}%`;
-      });
+      prog.set("upload", 0);
+      await putFile(job.upload_url, st.file, (p) => prog.set("upload", p));
       const f = FORMATS[st.format];
       await api(`/jobs/${job.job_id}/start`, { method: "POST", body: {
         format: { discipline: st.discipline, points_per_game: f.points_per_game, cap: f.cap, games_to_win: f.games_to_win },
@@ -163,10 +164,14 @@ function uploadPage() {
         theirs: { label: theirs.value.trim() || "Opponent", colour: "" },
         our_row: st.ourRow,
         user_finals: Object.keys(st.finals).length ? st.finals : null } });
+      prog.set("queued");
+      prog.stop();
       session.file = st.file;
       session.jobs[job.job_id] = true;
       location.hash = `#/job/${job.job_id}`;
     } catch (e) {
+      prog.stop();
+      resetProgress();
       uploadPage();
       const box = $(".err");
       box.textContent = e.message;
@@ -195,37 +200,35 @@ function mountTurnstile(box, onToken) {
 
 // ---------------- job ----------------
 
-const STEPS = [
-  ["queued", "Waiting for an analysis worker"],
-  ["running", "Reading the scoreboard and building your preview"],
-  ["teaser_ready", "Preview ready"],
-];
-
 async function jobPage(id) {
   app.replaceChildren();
-  const steps = h("ol", { class: "steps" }, STEPS.map(([k, label]) => h("li", { "data-k": k }, label)));
-  const note = h("div", { class: "hint" }, "Usually 2–4 minutes for a full match. You can keep this tab open; results are kept for 72 hours at this link.");
-  const card = h("section", { class: "card" }, h("h2", {}, "Analysing your match"), steps, note);
+  const prog = new Progress();
+  if (!prog.state.step) prog.set("queued"); // opened from a link: upload already done
+  const note = h("div", { class: "hint" }, "Results stay at this link for 72 hours.");
+  const card = h("section", { class: "card" }, h("h2", {}, "Analysing your match"), prog.el, note);
   app.append(card);
   let delay = 3000;
   for (;;) {
     let job;
     try {
       job = await api(`/jobs/${id}`);
+      delay = 3000;
     } catch (e) {
-      if (e.status === 404) return fail({ message: e.message }, card);
+      if (e.status === 404) { prog.stop(); return fail({ message: e.message }, card); }
       await sleep(delay = Math.min(delay * 1.5, 15000));
       continue;
     }
-    const idx = STEPS.findIndex(([k]) => k === job.status);
-    steps.querySelectorAll("li").forEach((li, i) => { li.className = i < idx ? "done" : i === idx ? "now" : ""; });
+    if (job.status === "queued") prog.set("queued");
+    if (job.status === "running") prog.set("running");
     if (job.status === "teaser_ready") {
+      prog.finish();
+      await sleep(600); // let the bar visibly reach 100%
       app.replaceChildren(...renderTeaser(job.report, { file: session.file, jobId: id }));
       window.scrollTo(0, 0);
       return;
     }
-    if (job.status === "failed") return fail(job.error, card);
-    if (job.status === "awaiting_upload") return fail({ message: "This upload never finished. Please start again." }, card);
+    if (job.status === "failed") { prog.stop(); resetProgress(); return fail(job.error, card); }
+    if (job.status === "awaiting_upload") { prog.stop(); resetProgress(); return fail({ message: "This upload never finished. Please start again." }, card); }
     await sleep(3000);
   }
 }
