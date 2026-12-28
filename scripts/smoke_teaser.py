@@ -52,14 +52,43 @@ elif FULL:
 rid = rp.submit(payload)
 print(f"    run id {rid}")
 
-print("3/4 waiting", end="", flush=True)
+print("3/4 waiting  (every 20 s: job status | RunPod workers by state)", flush=True)
 t = time.time()
+last = ""
+
+
+def why_waiting(w: dict, j: dict) -> str:
+    """Plain-language reason a queued job isn't picked up, from the endpoint's worker counts."""
+    if w.get("running", 0) or w.get("idle", 0) or w.get("ready", 0):
+        return "a worker is up; it should take the job within seconds"
+    if w.get("initializing", 0):
+        return "worker starting: pulling the image / loading (first start after a new build takes 2-5 min)"
+    if w.get("throttled", 0):
+        return "workers THROTTLED: no GPU of the chosen types is free right now. Add more GPU types or wait"
+    if w.get("unhealthy", 0):
+        return "workers UNHEALTHY: they crash on start. Open a worker's Logs in RunPod"
+    return "NO workers at all: check Max workers > 0 and that the latest build finished"
+
+
 while True:
     st = rp.status(rid)
     if st["status"] in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
         break
-    print(".", end="", flush=True)
+    el = time.time() - t
+    if int(el) % 20 < 5:
+        try:
+            hl = rp.health()
+            w, j = hl.get("workers", {}), hl.get("jobs", {})
+            ws = " ".join(f"{k}={v}" for k, v in w.items() if v)
+            line = f"    {el:4.0f}s {st['status']:<12} | workers: {ws or 'none'} | queue {j.get('inQueue', 0)}, running {j.get('inProgress', 0)}"
+            if st["status"] == "IN_QUEUE":
+                line += f"\n           -> {why_waiting(w, j)}"
+            if line != last:
+                print(line, flush=True); last = line
+        except Exception as ex:  # health is diagnostics only; never stop the run for it
+            print(f"    (health unavailable: {ex})", flush=True)
     time.sleep(5)
+print("   ", end="")
 print(f" {st['status']} after {time.time() - t:.0f}s (delay {st.get('delayTime', 0) / 1000:.0f}s, "
       f"exec {st.get('executionTime', 0) / 1000:.0f}s)")
 

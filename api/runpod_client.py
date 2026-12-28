@@ -23,6 +23,10 @@ class RunPod:
             body["webhook"] = webhook
         return self._call("POST", "/run", body)["id"]
 
+    def health(self) -> dict:
+        """Endpoint health: {"jobs": {inQueue, inProgress, ...}, "workers": {idle, initializing, running, throttled, unhealthy, ready}}."""
+        return self._call("GET", "/health")
+
     def status(self, run_id: str) -> dict:
         """{"status": IN_QUEUE|IN_PROGRESS|COMPLETED|FAILED|CANCELLED|TIMED_OUT, "output": ...}"""
         return self._call("GET", f"/status/{run_id}")

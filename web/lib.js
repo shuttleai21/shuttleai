@@ -26,12 +26,46 @@ export function mmss(t) {
 
 export function mb(bytes) { return `${(bytes / 1048576).toFixed(0)} MB`; }
 
+const apiBase = () => window.SHUTTLEAI.API_URL.replace(/\/$/, "");
+
+// The free API server sleeps when idle; the first request after that can be cut off
+// ("Failed to fetch") while it boots (~30-60 s). wake() polls /health until it answers.
+let awake = null;
+export function wake(onSlow) {
+  if (awake) return awake;
+  awake = (async () => {
+    const until = Date.now() + 120000;
+    let slowTold = false;
+    for (let i = 0; Date.now() < until; i++) {
+      try {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 15000);
+        const r = await fetch(apiBase() + "/health", { signal: ctl.signal, cache: "no-store" });
+        clearTimeout(t);
+        if (r.ok) return true;
+      } catch { /* still booting */ }
+      if (!slowTold && i >= 0 && onSlow) { slowTold = true; onSlow(); }
+      await new Promise((r) => setTimeout(r, Math.min(2000 + i * 1000, 5000)));
+    }
+    awake = null;
+    return false;
+  })();
+  return awake;
+}
+
 export async function api(path, opts = {}) {
-  const base = window.SHUTTLEAI.API_URL.replace(/\/$/, "");
-  const r = await fetch(base + path, {
-    ...opts, headers: { "content-type": "application/json", ...(opts.headers || {}) },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  let r;
+  try {
+    r = await fetch(apiBase() + path, {
+      ...opts, headers: { "content-type": "application/json", ...(opts.headers || {}) },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (err) {
+    awake = null; // next wake() really checks again
+    const e = new Error("Couldn't reach the shuttleAI server. Check your connection and press Analyse again.");
+    e.status = 0; e.code = "network";
+    throw e;
+  }
   let data = null;
   try { data = await r.json(); } catch { /* empty body */ }
   if (!r.ok) {

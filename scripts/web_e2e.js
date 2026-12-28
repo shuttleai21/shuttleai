@@ -6,6 +6,9 @@ fs.mkdirSync(OUT, { recursive: true });
 const REPORT = JSON.parse(fs.readFileSync(path.join(ROOT, 'eval', 'fixtures', 'u11_teaser.json')));
 // FULL=1: the coupon unlocks a finished full report (fixture: 60 s of game 1, times relative to the clip)
 const FULL = process.env.FULL === '1';
+// SLEEPY=1: the API drops every connection for its first 8 s, like a free Render server waking up
+// (the browser reports "Failed to fetch"). The site must wait it out, not show an error.
+const SLEEPY = !!process.env.SLEEPY; const SLEEP_MS = 1000 * (Number(process.env.SLEEPY) > 1 ? Number(process.env.SLEEPY) : 8);
 const FULL_DOC = FULL ? JSON.parse(fs.readFileSync(path.join(ROOT, 'eval', 'fixtures', 'u11_full_380.json'))) : null;
 const OVERLAY = FULL ? fs.readFileSync(path.join(ROOT, 'eval', 'fixtures', 'u11_overlay_380.json')) : null;
 // Serve with the production Content-Security-Policy from render.yaml so the test catches CSP breakage.
@@ -24,8 +27,12 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   // Stub Turnstile: renders nothing and hands back a token, like a passed check.
   await page.route('https://challenges.cloudflare.com/**', (r) => r.fulfill({ contentType: 'text/javascript',
     body: 'window.turnstile={render:(el,o)=>setTimeout(()=>o.callback("test-token"),300)};' }));
+  let awakeAt = 0, dropped = 0;
   await page.route('https://shuttleai-api.onrender.com/**', async (route) => {
     const u = new URL(route.request().url()), m = route.request().method();
+    if (SLEEPY && !awakeAt) awakeAt = Date.now() + SLEEP_MS;
+    if (SLEEPY && Date.now() < awakeAt) { dropped++; return route.abort('failed'); }
+    if (u.pathname === '/health') return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
     if (m === 'POST' && u.pathname === '/jobs') { created = JSON.parse(route.request().postData());
       await new Promise((ok) => setTimeout(ok, 2500)); // server waking up
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ job_id: 'abc123', upload_url: 'https://r2.test/put', upload_method: 'PUT' }) }); }
@@ -64,9 +71,13 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   await page.click('text=Analyse match');
   await page.waitForTimeout(1200);
   await page.screenshot({ path: OUT + '/2b-connecting.png' });
+  const wakeNote = await page.$eval('.progress', (e) => e.textContent).catch(() => '');
+  let SLOW_SEEN = false;
+  if (SLEEPY) { await page.waitForTimeout(9000); SLOW_SEEN = /waking up/.test(await page.$eval('.progress', (e) => e.textContent).catch(() => '')); }
   const seen = [];
   const sample = setInterval(async () => { try { seen.push(await page.$eval('.progress b', (b) => parseInt(b.textContent))); } catch {} }, 400);
-  await page.waitForSelector('.steps li.now:has-text("Reading the scoreboard")', { timeout: 30000 });
+  await page.waitForSelector('.steps li.now:has-text("Reading the scoreboard")', { timeout: 90000 });
+  const wakeNote2 = await page.$eval(".progress", (e) => e.textContent).catch(() => "");
   await page.waitForTimeout(1500);
   await page.screenshot({ path: OUT + '/2c-running.png' });
   await page.waitForSelector('#snapshot', { timeout: 30000 });
@@ -99,7 +110,7 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   }
   const couponFlow = { pngBytes, fullPolls, unavailableShown: true };
   const xss = await page.evaluate(() => document.querySelectorAll('b').length);
-  console.log(JSON.stringify({ tap: started && started.our_tap, couponFlow, progress: { samples: seen.length, first: seen[0], last: seen[seen.length - 1], monotonic }, created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
+  console.log(JSON.stringify({ sleepy: SLEEPY ? { dropped, wakeNoteShown: /waking up/.test(wakeNote), slowNoteSeen: SLOW_SEEN } : null, tap: started && started.our_tap, couponFlow, progress: { samples: seen.length, first: seen[0], last: seen[seen.length - 1], monotonic }, created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
     hasVideo: await page.locator('video').count(), folds: await page.$$eval('details.fold > summary', (a) => a.map((x) => x.textContent)), hook: await page.$eval('.hook', (e) => e.textContent), tiles: await page.$$eval('.tile', (a) => a.map((x) => x.textContent)) }, null, 1));
   await browser.close(); srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });

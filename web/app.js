@@ -1,4 +1,4 @@
-import { h, $, api, putFile, mb, mmss } from "./lib.js";
+import { h, $, api, putFile, mb, mmss, wake } from "./lib.js";
 import { renderTeaser } from "./teaser.js";
 import { renderFull } from "./full.js";
 import { Progress, resetProgress } from "./progress.js";
@@ -24,6 +24,7 @@ route();
 // ---------------- upload ----------------
 
 function uploadPage() {
+  wake(); // start booting a sleeping API server while the user picks a file
   const st = { file: null, discipline: "doubles", format: "21", ourRow: null, finals: {}, consent: false, token: null, duration: 0, tap: null };
   app.replaceChildren();
 
@@ -167,6 +168,9 @@ function uploadPage() {
     prog.el.scrollIntoView({ behavior: "smooth", block: "center" }); // on phones the button sits below the fold
     try {
       prog.set("connect");
+      if (!(await wake())) {
+        throw Object.assign(new Error("The shuttleAI server isn't responding right now. Please try again in a minute."), { code: "network" });
+      }
       const job = await api("/jobs", { method: "POST", body: {
         filename: st.file.name, size_bytes: st.file.size, content_type: st.file.type || "video/mp4",
         consent: true, turnstile_token: st.token } });
