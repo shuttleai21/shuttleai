@@ -2,6 +2,7 @@
 runpod>=1.7
 jsonschema>=4.21
 numpy<2
+scipy>=1.11  # tracker (Hungarian) + court refinement (least squares)
 opencv-python-headless>=4.10,<4.11
 onnxruntime-gpu>=1.19
 rtmlib>=0.0.13

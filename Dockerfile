@@ -30,6 +30,7 @@ RUN git clone https://github.com/qaz812345/TrackNetV3 /opt/TrackNetV3 \
  && cd /opt/TrackNetV3 && git checkout "$TRACKNET_REF" \
  && (head -3 LICENSE* 2>/dev/null || echo "WARNING: no LICENSE file in TrackNetV3; confirm licence before launch")
 
+COPY VERSION /app/VERSION
 COPY contract /app/contract
 COPY worker /app/worker
 ENV SHUTTLEAI_MODELS=/models PYTHONPATH=/app/worker:/opt/TrackNetV3

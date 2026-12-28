@@ -25,8 +25,17 @@ from pathlib import Path
 from shuttleai import full_report, media, teaser
 
 MODELS = Path(os.environ.get("SHUTTLEAI_MODELS", "/models"))
-# Bump on every worker change: health and every result report it, so tests show which build is live.
-WORKER_VERSION = "0.3.0"
+def _version() -> str:
+    """Single source of truth: the repo's VERSION file (copied into the image at /app/VERSION).
+    Bump it with scripts/bump_version.py in the same commit as any worker change; every result
+    reports it, so a health call shows which build RunPod is actually running."""
+    for p in (Path(__file__).resolve().parents[1] / "VERSION", Path("/app/VERSION")):
+        if p.exists():
+            return p.read_text().strip()
+    return "unknown"
+
+
+WORKER_VERSION = _version()
 
 
 def health() -> dict:

@@ -33,6 +33,7 @@ with open(video, "rb") as f:
     urllib.request.urlopen(req, timeout=1800).read()
 print(f"    done in {time.time() - t:.0f}s; R2 reports {r2.head_size(key)} bytes")
 
+LOCAL_VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
 print(f"2/4 submit {'FULL report' if FULL else 'teaser'} to RunPod")
 payload = {"mode": "teaser", "job_id": "smoke", "source": {"kind": "url", "ref": r2.url("GET", key, 3 * 3600)},
            "object_key": key,
@@ -60,6 +61,12 @@ print(f" {st['status']} after {time.time() - t:.0f}s (delay {st.get('delayTime',
       f"exec {st.get('executionTime', 0) / 1000:.0f}s)")
 
 out = st.get("output") or {}
+live = out.get("worker_version")
+if live and live != LOCAL_VERSION:
+    print(f"    WARNING: RunPod ran worker {live}, your checkout is {LOCAL_VERSION}. The new build isn't live yet "
+          "(check the Builds tab, then terminate old workers).")
+elif live:
+    print(f"    worker {live} (matches your checkout)")
 if st.get("error"):
     out["runpod_error"] = st["error"]
 dest = Path(__file__).resolve().parents[1] / "eval" / ("smoke_full_report.json" if FULL else "smoke_teaser_report.json")
