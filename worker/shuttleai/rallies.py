@@ -216,15 +216,24 @@ def classify(hits: list[Hit]) -> None:
             h.kind = "other"
 
 
-def landing_point(xy: np.ndarray, fps: float, a: int, b: int, fit, floor_poly_ok) -> tuple | None:
-    """Where the shuttle came to rest: the last seen point after the final hit that sits still
-    for ~0.2 s and is on the floor (then the homography applies). Else None."""
+def landing_point(xy: np.ndarray, fps: float, a: int, b: int, fit, floor_poly_ok=None) -> tuple | None:
+    """Where the shuttle came to rest, or None. Only a shuttle lying still on the floor maps
+    through the court homography (an airborne one would land metres off), so require:
+    >= 0.3 s of near-stillness after the last movement, and a position on or just around the
+    court. Anything less returns None: no dot is better than a wrong dot."""
     seg = xy[a:b + 1]
     ok = np.nonzero(~np.isnan(seg[:, 0]))[0]
-    if len(ok) < 4:
+    need = max(4, int(0.3 * fps))
+    if len(ok) < need + 2:
         return None
-    tail = seg[ok[-6:]]
-    if np.linalg.norm(tail.max(0) - tail.min(0)) > 12 or not floor_poly_ok(tail[-1]):
+    tail = seg[ok[-need:]]
+    if (ok[-1] - ok[-need]) > 1.6 * need:                  # the still points must be (nearly) consecutive
         return None
-    c = fit.to_court([tail[-1]])[0]
-    return float(c[0]), float(c[1])
+    if np.linalg.norm(tail.max(0) - tail.min(0)) > 8:      # px: still means still
+        return None
+    if floor_poly_ok is not None and not floor_poly_ok(tail[-1]):
+        return None
+    x, y = fit.to_court([tail.mean(0)])[0]
+    if not (-0.6 <= x <= 6.7 and -0.6 <= y <= 14.0):       # on the court or its immediate surround
+        return None
+    return float(x), float(y)
