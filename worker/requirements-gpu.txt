@@ -1,11 +1,12 @@
-# Runtime deps for the RunPod image. torch comes from the base image (2.4.1 / CUDA 12.4 / cuDNN 9).
+# Runtime deps for the RunPod image (base: pytorch/pytorch 2.7.1, CUDA 12.8, cuDNN 9).
+# Keep this list to what the worker imports. rtmlib / supervision are NOT used (own ONNX
+# detector + tracker) and each pulled a desktop OpenCV build needing libGL, which crashed
+# workers at start-up (0.3.0 rollback). Exactly one OpenCV: the headless build.
 runpod>=1.7
 jsonschema>=4.21
 numpy<2
-scipy>=1.11  # tracker (Hungarian) + court refinement (least squares)
+scipy>=1.11                       # tracker (Hungarian) + court refinement (least squares)
 opencv-python-headless>=4.10,<4.11
 onnxruntime-gpu>=1.19
-rtmlib>=0.0.13
-supervision>=0.22
 yt-dlp>=2024.12.13
-huggingface_hub>=0.24
+huggingface_hub>=0.24             # build time: model download

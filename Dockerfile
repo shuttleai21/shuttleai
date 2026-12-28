@@ -10,10 +10,9 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY worker/requirements-gpu.txt /tmp/requirements-gpu.txt
-# rtmlib may pull CPU onnxruntime; remove it so the GPU build owns the namespace.
 RUN pip install -r /tmp/requirements-gpu.txt \
- && { pip uninstall -y onnxruntime || true; } \
- && pip install --force-reinstall --no-deps "onnxruntime-gpu>=1.19"
+ && pip list 2>/dev/null | grep -i opencv \
+ && test "$(pip list 2>/dev/null | grep -ci '^opencv')" = "1"   # exactly one OpenCV (headless)
 
 # Model weights, baked in so cold starts never download. Public HF repo (all
 # weights are MIT/Apache); pin WEIGHTS_REV to a commit hash once stable.
@@ -34,5 +33,10 @@ COPY VERSION /app/VERSION
 COPY contract /app/contract
 COPY worker /app/worker
 ENV SHUTTLEAI_MODELS=/models PYTHONPATH=/app/worker:/opt/TrackNetV3
+
+# Start-up check at build time: if the worker can't import (missing lib, bad dependency), the
+# build fails here instead of the workers crash-looping and RunPod rolling the release back.
+RUN python -c "import cv2, numpy, scipy, onnxruntime, jsonschema, runpod; import handler; \
+print('worker', handler.WORKER_VERSION, 'cv2', cv2.__version__, 'ort', onnxruntime.__version__, onnxruntime.get_available_providers())"
 
 CMD ["python", "-u", "/app/worker/handler.py"]
