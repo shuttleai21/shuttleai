@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>shuttleAI · badminton match analysis</title>
+  <meta name="description" content="Upload a badminton match video. Get the turning points, closing stats and what to work on next.">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+</head>
+<body>
+  <header class="top">
+    <a href="#/" class="brand">shuttle<b>AI</b></a>
+    <span class="faint mono small">beta</span>
+  </header>
+  <main id="app" aria-live="polite"></main>
+  <footer class="foot faint small">
+    Videos are deleted within 24 hours; results within 72 hours. No account, no tracking.
+  </footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

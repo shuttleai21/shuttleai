@@ -1,43 +1,22 @@
-# Render Blueprint: API + job store. The web app (static site) is added in the next block.
+# Render Blueprint (existing blueprint, service name kept so it updates in place).
+# Manages ONLY the web app. The API (shuttleai-api) and job store (shuttleai-jobs) were created
+# by hand in the dashboard and are deliberately NOT listed here: a blueprint sync would create
+# duplicates. Their settings are documented in api/README.md.
 services:
   - type: web
-    name: shuttleai-api
-    runtime: python
-    region: singapore
-    plan: starter
-    rootDir: api
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
-    healthCheckPath: /health
-    envVars:
-      - key: APP_ENV
-        value: prod
-      - key: PYTHON_VERSION
-        value: "3.12.7"
-      - key: REDIS_URL
-        fromService: {type: keyvalue, name: shuttleai-jobs, property: connectionString}
-      - key: WEBHOOK_SECRET
-        generateValue: true
-      - key: ALLOWED_ORIGINS
-        value: http://localhost:5173
-      - key: JOBS_PER_IP_PER_DAY
-        value: "5"
-      - key: JOBS_PER_DAY
-        value: "200"
-      - key: MAX_UPLOAD_MB
-        value: "2048"
-      # Set these in the Render dashboard (never in git):
-      - {key: PUBLIC_API_URL, sync: false}
-      - {key: TURNSTILE_SECRET, sync: false}
-      - {key: R2_ACCOUNT_ID, sync: false}
-      - {key: R2_ACCESS_KEY_ID, sync: false}
-      - {key: R2_SECRET_ACCESS_KEY, sync: false}
-      - {key: R2_BUCKET, value: shuttleai-uploads}
-      - {key: RUNPOD_API_KEY, sync: false}
-      - {key: RUNPOD_ENDPOINT_ID, value: qmb7beluvdxqdu}
-  - type: keyvalue
-    name: shuttleai-jobs
-    region: singapore
-    plan: free
-    maxmemoryPolicy: allkeys-lru
-    ipAllowList: []
+    name: shuttleai-workspace
+    runtime: static
+    branch: main
+    autoDeploy: true
+    buildCommand: echo "static site, no build step"
+    staticPublishPath: ./web
+    pullRequestPreviewsEnabled: false
+    headers:
+      - {path: /*, name: X-Frame-Options, value: DENY}
+      - {path: /*, name: X-Content-Type-Options, value: nosniff}
+      - {path: /*, name: Referrer-Policy, value: strict-origin-when-cross-origin}
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://shuttleai-api.onrender.com https://*.r2.cloudflarestorage.com; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+      - {path: /config.js, name: Cache-Control, value: no-cache}
+      - {path: /*.js, name: Cache-Control, value: no-cache}

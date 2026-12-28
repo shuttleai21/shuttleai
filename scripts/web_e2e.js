@@ -1,0 +1,53 @@
+// E2E: serve web/, mock the API + R2, walk upload -> progress -> teaser on a phone viewport.
+const { chromium, devices } = require('playwright');
+const http = require('http'), fs = require('fs'), path = require('path');
+const ROOT = path.resolve(__dirname, '..'), WEB = path.join(ROOT, 'web'), OUT = path.join(ROOT, 'eval', 'web_e2e');
+fs.mkdirSync(OUT, { recursive: true });
+const REPORT = JSON.parse(fs.readFileSync(path.join(ROOT, 'eval', 'fixtures', 'u11_teaser.json')));
+// Serve with the production Content-Security-Policy from render.yaml so the test catches CSP breakage.
+const CSP = (fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8').match(/Content-Security-Policy\n\s*value: "([^"]+)"/) || [])[1];
+if (!CSP) throw new Error('CSP not found in render.yaml');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]);
+  fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream', 'content-security-policy': CSP.replace("connect-src 'self'", "connect-src 'self' https://r2.test") }); r.end(d); }); });
+(async () => {
+  await new Promise((ok) => srv.listen(5173, ok));
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  const page = await ctx.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  let polls = 0, started = null, created = null, putBytes = 0;
+  await page.route('https://challenges.cloudflare.com/**', (r) => r.fulfill({ body: '' }));
+  await page.route('https://shuttleai-api.onrender.com/**', async (route) => {
+    const u = new URL(route.request().url()), m = route.request().method();
+    if (m === 'POST' && u.pathname === '/jobs') { created = JSON.parse(route.request().postData());
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ job_id: 'abc123', upload_url: 'https://r2.test/put', upload_method: 'PUT' }) }); }
+    if (m === 'POST' && u.pathname === '/jobs/abc123/start') { started = JSON.parse(route.request().postData());
+      return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 'abc123', status: 'queued' }) }); }
+    if (u.pathname === '/jobs/abc123') { polls++;
+      const st = polls < 2 ? { id: 'abc123', status: 'running' } : { id: 'abc123', status: 'teaser_ready', report: REPORT };
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(st) }); }
+    route.fulfill({ status: 404, body: '{}' });
+  });
+  await page.route('https://r2.test/**', (r) => { putBytes = (r.request().postDataBuffer() || Buffer.alloc(0)).length; r.fulfill({ status: 200, body: '' }); });
+  await page.goto('http://localhost:5173/');
+  await page.screenshot({ path: OUT + '/1-upload.png', fullPage: true });
+  await page.setInputFiles('input[type=file]', process.argv[2]);
+  await page.waitForSelector('.frame-pick canvas', { state: 'visible', timeout: 20000 }).catch(() => errors.push('frame preview not shown'));
+  await page.waitForTimeout(1500);
+  await page.click('text=Top row');
+  await page.fill('input[aria-label="Game 3 our score"]', '15'); await page.fill('input[aria-label="Game 3 their score"]', '17');
+  await page.selectOption('select', '15');
+  await page.fill('input[aria-label="Game 3 our score"]', '15'); await page.fill('input[aria-label="Game 3 their score"]', '17');
+  await page.fill('input[aria-label="Your team\'s name"]', 'Teal <b>pair</b>');
+  await page.check('input[type=checkbox]');
+  await page.screenshot({ path: OUT + '/2-filled.png', fullPage: true });
+  await page.click('text=Analyse match');
+  await page.waitForSelector('text=What the scoreboard says', { timeout: 30000 });
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: OUT + '/3-teaser.png', fullPage: true });
+  const xss = await page.evaluate(() => document.querySelectorAll('b').length);
+  console.log(JSON.stringify({ created, started, putBytes, polls, hash: await page.evaluate(() => location.hash), errors,
+    hasVideo: await page.locator('video').count(), headings: await page.$$eval('h2', (a) => a.map((x) => x.textContent)) }, null, 1));
+  await browser.close(); srv.close();
+})().catch((e) => { console.error(e); process.exit(1); });

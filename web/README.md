@@ -1,5 +1,6 @@
-# web — next build block
-Port from `archive/prototype`: design tokens (styles.css), ConfChip / EvidenceTag components, lead chart.
-New: /analyse (upload or link, tier, coached side, format, consent, Turnstile), /job/:id (progress → teaser),
-paywall (Razorpay Checkout), report (16 items; hidden when null), Match Card view.
-Types are generated from ../contract/match_analysis.schema.json — never hand-written.
+# web — public site (plain HTML/JS, no build step)
+Served by Render static site `shuttleai-workspace` straight from this folder (see ../render.yaml).
+- `index.html` · `styles.css` (tokens from archive/prototype) · `app.js` (upload → progress) · `teaser.js` (renders the
+  contract's teaser document; null sections are skipped) · `lib.js` (DOM helper, no innerHTML) · `config.js` (public settings).
+- Local: `python3 -m http.server 5173 -d web`, set `API_URL` in config.js to a local API.
+- E2E (mocked API, phone viewport): `node scripts/web_e2e.js <short video.mp4>` (needs Playwright).
