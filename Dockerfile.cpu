@@ -1,0 +1,24 @@
+# shuttleAI TEASER worker (CPU) for RunPod Serverless. Build context = repo root.
+# RunPod endpoint setting: Dockerfile path = Dockerfile.cpu
+# ~0.5 GB instead of ~10 GB for the GPU image, so cold starts and rebuilds take seconds.
+FROM python:3.11-slim
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY worker/requirements-cpu.txt /tmp/requirements-cpu.txt
+RUN pip install -r /tmp/requirements-cpu.txt \
+ && test "$(pip list 2>/dev/null | grep -ci '^opencv')" = "1"   # exactly one OpenCV (headless)
+
+COPY VERSION /app/VERSION
+COPY contract /app/contract
+COPY worker /app/worker
+ENV SHUTTLEAI_RUNTIME=cpu PYTHONPATH=/app/worker
+
+# Build-time start-up check: handler must import without the GPU stack, and health must pass.
+RUN python -c "import handler, json; h = handler.health(); print('worker', handler.WORKER_VERSION, json.dumps(h)); assert h['ok'], h"
+
+CMD ["python", "-u", "/app/worker/handler.py"]

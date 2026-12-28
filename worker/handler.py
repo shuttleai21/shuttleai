@@ -24,9 +24,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from shuttleai import full_report, media, teaser
+from shuttleai import media, teaser  # full_report (ONNX models) is imported only by GPU modes
 
 MODELS = Path(os.environ.get("SHUTTLEAI_MODELS", "/models"))
+# "cpu" in the slim teaser image (Dockerfile.cpu): no torch, ONNX Runtime or model weights.
+RUNTIME = os.environ.get("SHUTTLEAI_RUNTIME", "gpu")
+GPU_MODES = ("full", "bench")
 def _version() -> str:
     """Single source of truth: the repo's VERSION file (copied into the image at /app/VERSION).
     Bump it with scripts/bump_version.py in the same commit as any worker change; every result
@@ -41,7 +44,17 @@ WORKER_VERSION = _version()
 
 
 def health() -> dict:
-    info: dict = {}
+    info: dict = {"runtime": RUNTIME}
+    if RUNTIME == "cpu":
+        import cv2
+        import numpy
+        info.update(cv2=cv2.__version__, numpy=numpy.__version__, cpus=os.cpu_count())
+        ff = shutil.which("ffmpeg")
+        info["ffmpeg"] = subprocess.run([ff, "-version"], capture_output=True, text=True).stdout.split("\n")[0] if ff else None
+        tpl = Path(__file__).resolve().parent / "shuttleai" / "digit_templates.npz"
+        info["digit_templates"] = tpl.exists()
+        info["ok"] = bool(info["ffmpeg"] and info["digit_templates"])
+        return info
     try:
         import torch
         info["torch"] = torch.__version__
@@ -96,6 +109,7 @@ def run_teaser(inp: dict) -> dict:
 
 
 def run_bench(inp: dict) -> dict:
+    from shuttleai import full_report
     with tempfile.TemporaryDirectory() as tmp:
         got = media.fetch(inp["source"], Path(tmp))
         meta = media.probe(got["path"])
@@ -103,6 +117,7 @@ def run_bench(inp: dict) -> dict:
 
 
 def run_full(inp: dict) -> dict:
+    from shuttleai import full_report
     with tempfile.TemporaryDirectory() as tmp:
         got = media.fetch(inp["source"], Path(tmp))
         meta = media.probe(got["path"])
@@ -121,7 +136,9 @@ def handle(job: dict) -> dict:
     mode = inp.get("mode", "health")
     t0 = time.monotonic()
     try:
-        if mode == "health":
+        if mode in GPU_MODES and RUNTIME == "cpu":
+            out = {"error": "wrong_endpoint", "detail": f"mode {mode!r} needs the GPU endpoint; this is the CPU teaser worker"}
+        elif mode == "health":
             out = health()
         elif mode == "probe":
             out = probe(inp)

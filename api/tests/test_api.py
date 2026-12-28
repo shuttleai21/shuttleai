@@ -215,3 +215,23 @@ def test_coupon_needs_ready_teaser_and_limits_guessing():
 
 def test_parse_coupons():
     assert appmod._parse_coupons("a:3, B2 :1,bad,c:x,") == {"A": 3, "B2": 1}
+
+
+def test_teaser_on_cpu_endpoint_full_on_gpu_with_teaser_reused():
+    s = appmod.Settings(webhook_secret="hook", public_api_url="https://api.test", coupons={"TESTER": 5})
+    r2, gpu, cpu, store = FakeR2(), FakeRunPod(), FakeRunPod(), MemoryStore()
+    app = appmod.create_app(s, store, r2, gpu, turnstile=lambda *a: True, runpod_teaser=cpu)
+    app.state.test_store = store
+    jid = call(app, "POST", "/jobs", NEW)[1]["job_id"]
+    r2.objects[_job_key(app, jid)] = 1000
+    assert call(app, "POST", f"/jobs/{jid}/start", START)[0] == 202
+    assert len(cpu.submitted) == 1 and not gpu.submitted          # teaser -> CPU endpoint
+    doc = {"schema_version": "2.0", "score": {"points": [{"i": 1}]}}
+    cpu.state["rp-1"] = {"id": "rp-1", "status": "COMPLETED", "output": {"report": doc}}
+    assert call(app, "GET", f"/jobs/{jid}")[1]["status"] == "teaser_ready"   # polled on the CPU endpoint
+    assert call(app, "POST", f"/jobs/{jid}/unlock", {"coupon": "tester"})[0] == 202
+    payload, _ = gpu.submitted[0]                                  # full -> GPU endpoint
+    assert payload["mode"] == "full" and payload["teaser_report"] == doc
+    assert len(cpu.submitted) == 1
+    gpu.state["rp-1"] = {"id": "rp-1", "status": "IN_PROGRESS"}
+    assert call(app, "GET", f"/jobs/{jid}")[1]["full_status"] == "running"

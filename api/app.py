@@ -123,8 +123,15 @@ class StartJob(BaseModel):
 
 # ---------- app ----------
 
-def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlette:
+def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_teaser=None) -> Starlette:
+    """runpod = GPU endpoint (full report). runpod_teaser = CPU endpoint for teasers; when it isn't
+    configured, teasers go to the GPU endpoint as before."""
     turnstile = turnstile or _turnstile_verify
+    rp_teaser = runpod_teaser or runpod
+
+    def teaser_rp(job: dict):
+        # Poll a teaser on the endpoint it was sent to (jobs started before the switch used the GPU one).
+        return rp_teaser if job.get("teaser_endpoint", "gpu") == "cpu" else runpod
 
     def now():
         return datetime.now(timezone.utc)
@@ -196,10 +203,10 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
             return err("busy", 503, "We've hit today's analysis limit. Please try again tomorrow.")
         payload = teaser_payload(job, data, r2.url("GET", job["object_key"], 3 * 3600))
         try:
-            run_id = runpod.submit(payload, webhook=hook_url())
+            run_id = rp_teaser.submit(payload, webhook=hook_url())
         except Exception:  # noqa: BLE001
             return err("worker_unavailable", 502, "Analysis service unavailable, try again shortly.")
-        job.update(status="queued", runpod_id=run_id, last_poll=0,
+        job.update(status="queued", runpod_id=run_id, last_poll=0, teaser_endpoint="cpu" if runpod_teaser else "gpu",
                    params={k: v for k, v in payload.items() if k not in ("source", "mode")})
         store.set(f"job:{job['id']}", job, TTL)
         store.set(f"rp:{run_id}", {"job_id": job["id"], "kind": "teaser"}, TTL)
@@ -228,7 +235,8 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
             return err("coupon_used_up", 410, "That coupon has been fully used.")
         overlay_key = f"overlays/{job['id']}.json"
         payload = {**job["params"], "mode": "full", "source": {"kind": "url", "ref": r2.url("GET", job["object_key"], 3 * 3600)},
-                   "overlay_put_url": r2.url("PUT", overlay_key, 3 * 3600)}
+                   "overlay_put_url": r2.url("PUT", overlay_key, 3 * 3600),
+                   "teaser_report": job.get("report")}  # the GPU skips re-reading the scoreboard
         try:
             run_id = runpod.submit(payload, webhook=hook_url())
         except Exception:  # noqa: BLE001
@@ -283,7 +291,7 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None) -> Starlet
             return err("not_found", 404, "Job not found or expired (jobs are kept 72 hours).")
         if job["status"] in ("queued", "running") and time.time() - job.get("last_poll", 0) > 3:
             try:
-                job = apply_result(job, runpod.status(job["runpod_id"]))
+                job = apply_result(job, teaser_rp(job).status(job["runpod_id"]))
             except Exception:  # noqa: BLE001 - keep serving the last known state
                 pass
             job["last_poll"] = time.time()
@@ -398,7 +406,9 @@ def _prod_app():
     return create_app(s, store,
                       R2(e.get("R2_ACCOUNT_ID", ""), e.get("R2_ACCESS_KEY_ID", ""), e.get("R2_SECRET_ACCESS_KEY", ""),
                          e.get("R2_BUCKET", "shuttleai-uploads")),
-                      RunPod(e.get("RUNPOD_API_KEY", ""), e.get("RUNPOD_ENDPOINT_ID", "")))
+                      RunPod(e.get("RUNPOD_API_KEY", ""), e.get("RUNPOD_ENDPOINT_ID", "")),
+                      runpod_teaser=(RunPod(e.get("RUNPOD_API_KEY", ""), e["RUNPOD_TEASER_ENDPOINT_ID"])
+                                     if e.get("RUNPOD_TEASER_ENDPOINT_ID") else None))
 
 
 app = _prod_app() if os.environ.get("SHUTTLEAI_API_AUTOSTART", "1") == "1" else None

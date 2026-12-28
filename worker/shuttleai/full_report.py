@@ -6,6 +6,7 @@ sections are null and the report says why.
 """
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 import time
@@ -95,12 +96,18 @@ def run_full(*, video_path: str, inp: dict, meta: dict, quality_checks: list | N
              progress=lambda *_: None) -> dict:
     t_all = time.monotonic()
     fmt = inp["format"]
-    teaser = run_teaser(video_path=video_path, job_id=inp["job_id"], source=_source(inp, meta), fmt=fmt,
-                        teams=inp["teams"], coached=inp.get("coached", "T"), our_row=inp.get("our_row", "top"),
-                        user_finals={int(k): v for k, v in (inp.get("user_finals") or {}).items()} or None,
-                        quality_checks=quality_checks, meta=meta)
-    if "error" in teaser:
-        return teaser
+    given = inp.get("teaser_report")
+    if given and (given.get("score") or {}).get("points"):
+        # The CPU teaser already read the scoreboard; reuse it instead of re-reading on the GPU.
+        teaser = copy.deepcopy(given)
+        log(f"reusing the teaser's scoreboard read ({len(teaser['score']['points'])} points)")
+    else:
+        teaser = run_teaser(video_path=video_path, job_id=inp["job_id"], source=_source(inp, meta), fmt=fmt,
+                            teams=inp["teams"], coached=inp.get("coached", "T"), our_row=inp.get("our_row", "top"),
+                            user_finals={int(k): v for k, v in (inp.get("user_finals") or {}).items()} or None,
+                            quality_checks=quality_checks, meta=meta)
+        if "error" in teaser:
+            return teaser
     stages = teaser["quality"]["stages"]
     points = teaser["score"]["points"]
     progress("court")

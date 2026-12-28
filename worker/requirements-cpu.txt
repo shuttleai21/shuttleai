@@ -1,0 +1,8 @@
+# Slim CPU image for the teaser endpoint (Dockerfile.cpu): scoreboard reader only.
+# No torch / onnxruntime / model weights: the teaser never touches them.
+runpod>=1.7
+jsonschema>=4.21
+numpy<2
+scipy>=1.11
+opencv-python-headless>=4.10,<4.11
+yt-dlp>=2024.12.13
