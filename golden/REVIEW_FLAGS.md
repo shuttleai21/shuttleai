@@ -10,7 +10,7 @@ Status key: ✅ filled by Claude (needs SME confirm) · 🟡 partial / low confi
 | points: t_rally_end | ⬜ | every point — scoreboard lags the rally end by a few seconds |
 | points: server_team | 🟡 | derivable from rally-point rule; confirm at game starts and after corrections |
 | rallies.jsonl (start/end, end_reason, error_by) | ⬜ | needs video viewing per rally |
-| court.json (16 keypoints, t≈1835 s) | ⬜ | near baseline is out of frame: mark those points as not visible |
+| court.json (keypoints + 2 held-out net-post bases) | ✅ | fitted on the player-free background; post bases labelled by eye; near baseline out of frame. Fit error on held-out posts: 3.6 px / 0.4 px (labelled on an unmarked zoom) |
 | frames/players.jsonl (50 frames) | ⬜ | partner identity (T1 vs T2) is the key check |
 | frames/shuttle.jsonl (~300 frames) | ⬜ | include blurred frames and top-of-frame exits |
 | shots.jsonl (10 rallies, ~80 hits) | ⬜ | hit frame ±3, hitter, shot type, zones |

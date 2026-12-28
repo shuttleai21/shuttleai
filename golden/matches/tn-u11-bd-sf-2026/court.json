@@ -1,0 +1,113 @@
+{
+ "match": "tn-u11-bd-sf-2026",
+ "frame": {
+  "source": "median background of 31 frames across the match (players removed)",
+  "t_reference": 1835,
+  "width": 1280,
+  "height": 720
+ },
+ "court_frame": "metres; x across 0..6.10 (doubles sidelines), y along 0..13.40, y=0 far baseline, net y=6.70",
+ "held_out_checks": {
+  "net_post_left_base": {
+   "px": [
+    167.5,
+    464.5
+   ],
+   "court": [
+    0.0,
+    6.7
+   ]
+  },
+  "net_post_right_base": {
+   "px": [
+    909.0,
+    467.5
+   ],
+   "court": [
+    6.1,
+    6.7
+   ]
+  }
+ },
+ "held_out_note": "Net posts are not painted lines, so the fit never sees them. Post-base pixels were labelled by eye on an unmarked 10x zoom with a pixel grid (no fit overlay), so they test the homography independently. Fit error 2026-12-28: 3.6 px (left), 0.4 px (right).",
+ "keypoints_px": {
+  "doubles_leftxfar_baseline": [
+   344.7,
+   364.2
+  ],
+  "doubles_leftxfar_long_doubles": [
+   333.4,
+   370.8
+  ],
+  "doubles_leftxfar_short": [
+   246.6,
+   420.9
+  ],
+  "doubles_leftxnear_short": [
+   46.2,
+   536.8
+  ],
+  "singles_leftxfar_baseline": [
+   376.5,
+   364.6
+  ],
+  "singles_leftxfar_long_doubles": [
+   367.0,
+   371.2
+  ],
+  "singles_leftxfar_short": [
+   293.7,
+   421.3
+  ],
+  "singles_leftxnear_short": [
+   125.3,
+   536.6
+  ],
+  "centrexfar_short": [
+   552.1,
+   423.3
+  ],
+  "centrexnear_short": [
+   551.6,
+   535.7
+  ],
+  "singles_rightxfar_baseline": [
+   722.8,
+   369.0
+  ],
+  "singles_rightxfar_long_doubles": [
+   731.7,
+   375.6
+  ],
+  "singles_rightxfar_short": [
+   799.1,
+   425.2
+  ],
+  "singles_rightxnear_short": [
+   948.0,
+   534.8
+  ],
+  "doubles_rightxfar_baseline": [
+   752.6,
+   369.4
+  ],
+  "doubles_rightxfar_long_doubles": [
+   763.0,
+   376.0
+  ],
+  "doubles_rightxfar_short": [
+   841.9,
+   425.6
+  ],
+  "doubles_rightxnear_short": [
+   1015.5,
+   534.7
+  ]
+ },
+ "not_visible": [
+  "near_baseline",
+  "near_long_doubles (partly)"
+ ],
+ "label_source": "claude: keypoints from the line fit, verified by eye against the paint; post bases labelled by eye",
+ "review_status": "needs_sme"
+}
