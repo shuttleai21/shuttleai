@@ -105,6 +105,7 @@ def run_full(*, video_path: str, inp: dict, meta: dict, quality_checks: list | N
     if given and (given.get("score") or {}).get("points"):
         # The CPU teaser already read the scoreboard; reuse it instead of re-reading on the GPU.
         teaser = copy.deepcopy(given)
+        fmt = teaser.get("format") or fmt   # the teaser may have corrected the format from the scores
         log(f"reusing the teaser's scoreboard read ({len(teaser['score']['points'])} points)")
     else:
         teaser = run_teaser(video_path=video_path, job_id=inp["job_id"], source=_source(inp, meta), fmt=fmt,
@@ -279,7 +280,7 @@ def assemble(teaser, stages, inp, windows, det_frames, agree, sh_parts, fit, our
     mov = A.movement(tracks, pid)
     shots = A.shot_section(tracked, pid, hit_pid) if stages["shuttle"]["status"] == "ok" else []
     cards = A.player_cards(mov, shots, tracked, pid_level)
-    fmt = inp["format"]
+    fmt = teaser.get("format") or inp["format"]   # corrected by the teaser if the scores disagreed
     labels = {k: v["label"] for k, v in inp["teams"].items()}
     f_ins, f_plan = A.full_insights(tracked, shots, cards, inp.get("coached", "T"), labels)
     from .teaser import points_from_reader

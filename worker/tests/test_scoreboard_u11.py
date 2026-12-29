@@ -93,3 +93,15 @@ def test_validator_rejects_invented_fields():
     doc["insights"][0]["evidence"] = []          # a claim with no evidence
     doc["targeting"] = {"share": 74}            # a half-made section
     assert validate(doc)
+
+
+def test_format_corrected_from_scores_when_default_left_unchanged():
+    from shuttleai.teaser import check_format
+    f21 = {"discipline": "doubles", "points_per_game": 21, "cap": 30, "games_to_win": 2}
+    u11 = {1: {"T": 15, "O": 12}, 2: {"T": 6, "O": 15}, 3: {"T": 15, "O": 17}}
+    fmt, note = check_format(f21, u11)
+    assert (fmt["points_per_game"], fmt["cap"], fmt["games_to_win"]) == (15, 17, 2) and "15 points" in note
+    assert check_format({**f21, "points_per_game": 15, "cap": 17}, u11)[1] is None      # right format kept
+    ok21 = {1: {"T": 21, "O": 18}, 2: {"T": 12, "O": 9}}                                  # g2 still running
+    assert check_format(f21, ok21) == (f21, None)
+    assert check_format(f21, {1: {"T": 11, "O": 7}, 2: {"T": 3, "O": 2}})[0]["points_per_game"] == 11

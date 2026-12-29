@@ -46,6 +46,40 @@ def apply_user_finals(points: list[Point], user_finals: dict[int, dict] | None) 
     return notes
 
 
+STANDARD_FORMATS = [  # (points_per_game, cap, games_to_win, label)
+    (21, 30, 2, "21 points, 3 games"), (15, 17, 2, "15 points, 3 games (cap 17)"), (11, 15, 3, "11 points, 5 games (cap 15)")]
+
+
+def _valid_final(score: dict, ppg: int, cap: int) -> bool:
+    """A legal finished-game score under (ppg, cap): 21-15, 22-20, 30-29 style."""
+    w, l = max(score.values()), min(score.values())
+    return (w == ppg and l <= ppg - 2) or (ppg < w <= cap and w - l == 2) or (w == cap and l == cap - 1)
+
+
+def _fits(finals: dict[int, dict], ppg: int, cap: int) -> bool:
+    """Every game followed by another must be a legal finished score; no score may pass the cap."""
+    last = max(finals)
+    for g, sc in finals.items():
+        if max(sc.values()) > cap:
+            return False
+        if g < last and not _valid_final(sc, ppg, cap):
+            return False
+    return True
+
+
+def check_format(fmt: dict, finals: dict[int, dict]) -> tuple[dict, str | None]:
+    """Keep the chosen format if the scores fit it; otherwise switch to the one standard format they
+    fit and say so (a default nobody changed shouldn't blank every game's winner)."""
+    if not finals or _fits(finals, fmt["points_per_game"], fmt["cap"]):
+        return fmt, None
+    fits = [f for f in STANDARD_FORMATS if _fits(finals, f[0], f[1])]
+    if len(fits) != 1:
+        return fmt, None
+    ppg, cap, gtw, label = fits[0]
+    return ({**fmt, "points_per_game": ppg, "cap": cap, "games_to_win": gtw},
+            f"The scores fit {label}, not the format chosen on upload, so the match was analysed as {label}.")
+
+
 def run_teaser(*, video_path: str, job_id: str, source: dict, fmt: dict, teams: dict, coached: str,
                our_row: str = "top", user_finals: dict[int, dict] | None = None,
                quality_checks: list[dict] | None = None, meta: dict) -> dict:
@@ -60,8 +94,11 @@ def run_teaser(*, video_path: str, job_id: str, source: dict, fmt: dict, teams: 
     raw, reader_finals, cov = scoreboard_reader.to_points(read["readings"], top_team=top_team)
     points = points_from_reader(raw)
     notes = apply_user_finals(points, user_finals)
-    f = Format(fmt["points_per_game"], fmt["cap"], fmt["games_to_win"])
     finals = {g: dict(ps.score_after) for g, ps in _last_by_game(points).items()}
+    fmt, fmt_note = check_format(fmt, finals)
+    if fmt_note:
+        notes.insert(0, fmt_note)
+    f = Format(fmt["points_per_game"], fmt["cap"], fmt["games_to_win"])
     unfinished = [g for g, s in finals.items() if game_winner(s, f) is None]
     if unfinished:
         notes.append(f"Game(s) {', '.join(map(str, unfinished))} end before a winner is shown on the scoreboard; "
