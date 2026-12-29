@@ -46,10 +46,13 @@ def test_hits_found_at_turns_and_alternate_sides():
     assert all(a != b for a, b in zip(sides, sides[1:]))
 
 
-def test_windows_merge_and_skip_hidden():
-    pts = [{"t": 50.0}, {"t": 70.0}, {"t": None}, {"t": 200.0}]
+def test_windows_one_per_point_no_overlap_skip_hidden():
+    pts = [{"t": 50.0}, {"t": 60.0}, {"t": None}, {"t": 200.0}]
     w = rally_windows(pts, 300.0)
-    assert w[0] == (10.0, 71.0) and w[1] == (160.0, 201.0)
+    assert w == [(34.0, 51.0), (51.0, 61.0), (184.0, 201.0)]
+    # each point falls in exactly one window (the assemble matching rule a <= t <= b + 0.5)
+    for p in (50.0, 60.0, 200.0):
+        assert sum(a <= p <= b + 0.5 for a, b in w) == 1
 
 
 def test_zone_is_from_players_own_view():

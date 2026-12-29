@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import subprocess
 import time
 import urllib.request
@@ -21,28 +22,32 @@ from .analytics.scoreboard import Format, scoreboard_insights
 from .report import validate
 from .teaser import run_teaser
 
-WINDOW_BEFORE_S = 40.0     # longest rally we look back for, before a score change
+WINDOW_BEFORE_S = 16.0     # rallies start <= 17 s before their score change (golden U11: max 17.1 s)
+EXTEND_S = 20.0            # look further back when the shuttle is already in play at the window start
+MAX_EXTENDS = 2
 PLAYER_FPS = 10.0
 VIEW_OK = 0.45             # court-view agreement below this = cut-away / advert / zoom
 
 
 def rally_windows(points: list[dict], duration: float) -> list[tuple[float, float]]:
-    """Merged [start, end] spans to analyse: from the previous visible score change (or 40 s
-    before) to 1 s after this one."""
-    spans, prev = [], 0.0
-    for p in points:
-        t = p.get("t")
-        if t is None:
-            continue
-        spans.append((max(prev, t - WINDOW_BEFORE_S), min(duration, t + 1.0)))
+    """One [start, end] span per visible score change: from 16 s before it (never before the
+    previous change + 1 s) to 1 s after. Not merged, so the time budget can stop between any two
+    rallies; a window whose start still shows play is extended back in run_full."""
+    spans, prev = [], None
+    for p in sorted((p for p in points if p.get("t") is not None), key=lambda p: p["t"]):
+        t = p["t"]
+        lo = 0.0 if prev is None else prev + 1.0
+        a = max(lo, t - WINDOW_BEFORE_S)
+        if a < t:
+            spans.append((a, min(duration, t + 1.0)))
         prev = t
-    merged = []
-    for a, b in sorted(spans):
-        if merged and a <= merged[-1][1] + 2.0:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
-        else:
-            merged.append((a, b))
-    return merged
+    return spans
+
+
+def _in_play_at_start(st, secs: float = 1.5) -> bool:
+    n = max(1, int(secs * st.fps))
+    v = st.visible()[:n]
+    return len(v) > 0 and float(v.mean()) > 0.5
 
 
 def log(msg: str) -> None:
@@ -134,27 +139,72 @@ def run_full(*, video_path: str, inp: dict, meta: dict, quality_checks: list | N
     log(f"court ok ({stages['court']['seconds']}s); {len(windows)} windows, {span:.0f}s of video to track")
     det = players.Detector()
     sh_sess = shuttle._session("tracknet.onnx")
-    log(f"providers: detector {shuttle.session_providers(det.sess)}, tracknet {shuttle.session_providers(sh_sess)}")
+    prov = {"detector": shuttle.session_providers(det.sess), "tracknet": shuttle.session_providers(sh_sess)}
+    log(f"providers: {prov}")
+    if os.environ.get("SHUTTLEAI_REQUIRE_CUDA") == "1" and not all("CUDAExecutionProvider" in v for v in prov.values()):
+        # On CPU this run would take hours and hit the timeout; stop now so the coupon is refunded.
+        return {"error": "gpu_unavailable", "detail": f"models are not running on the GPU: {prov}"}
     t = time.monotonic()
     med = shuttle.median_background(video_path, meta["duration_s"], n=31)
     log(f"shuttle background {time.monotonic() - t:.1f}s")
-    det_frames, agree, sh_parts, tm = [], [], [], Timings()
+
+    # Interleaved order (0, 2, 4, ..., then 1, 3, 5, ...): if the time budget cuts tracking short,
+    # the tracked rallies still span the whole match instead of only its start.
+    budget = float(os.environ.get("SHUTTLEAI_FULL_BUDGET_S", "1450"))   # endpoint timeout 1800 s
+    order = list(range(0, len(windows), 2)) + list(range(1, len(windows), 2))
+    done: dict[int, tuple] = {}
+    tm = Timings()
     t_track = time.monotonic()
-    for k, (a, b) in enumerate(windows):
+    video_done = 0.0
+    for n, k in enumerate(order):
+        a, b = windows[k]
+        el_all = time.monotonic() - t_all
+        if video_done > 0:
+            rate = (time.monotonic() - t_track) / video_done          # wall seconds per video second
+            if el_all + 1.25 * rate * (b - a) + 60 > budget:          # 60 s reserve for assembly + upload
+                log(f"time budget: stopping after {len(done)}/{len(windows)} windows ({el_all:.0f}s elapsed)")
+                break
         st = shuttle.ShuttleStream(meta, med, a, session=sh_sess)
         df, ag = process_window(video_path, meta, fit, det, st, a, b, timings=tm)
-        sh_parts.append(st.finish())
+        tr = st.finish()
         tm.add("tracknet_infer_s", st.infer_s)
-        det_frames += df; agree += ag
-        if k % 5 == 0 or k == len(windows) - 1:
-            done = sum(bb - aa for aa, bb in windows[:k + 1])
+        video_done += b - a
+        lo = windows[k - 1][1] if k > 0 else 0.0
+        for _ in range(MAX_EXTENDS):          # long rally: the shuttle is already in play at the start
+            if not _in_play_at_start(tr) or a - lo < 1.0:
+                break
+            a2 = max(lo, a - EXTEND_S)
+            st2 = shuttle.ShuttleStream(meta, med, a2, session=sh_sess)
+            df2, ag2 = process_window(video_path, meta, fit, det, st2, a2, a, timings=tm)
+            pre = st2.finish()
+            tm.add("tracknet_infer_s", st2.infer_s)
+            video_done += a - a2
+            tr = shuttle.ShuttleTrack(fps=tr.fps, t0=a2, xy=np.concatenate([pre.xy, tr.xy]), conf=np.concatenate([pre.conf, tr.conf]))
+            df, ag, a = df2 + df, ag2 + ag, a2
+            tm.add("extended", 1)
+        windows[k] = (a, b)
+        done[k] = (df, ag, tr)
+        if n % 5 == 0 or n == len(order) - 1:
             el = time.monotonic() - t_track
-            log(f"tracking window {k + 1}/{len(windows)}: {done:.0f}/{span:.0f}s video in {el:.0f}s "
-                f"(decode {tm.get('decode_s', 0):.0f}s, detect {tm.get('detect_s', 0):.0f}s, "
+            eta = el / video_done * (span - video_done)
+            log(f"tracking {n + 1}/{len(windows)} windows: {video_done:.0f}/{span:.0f}s video in {el:.0f}s, "
+                f"~{eta / 60:.1f} min left (decode {tm.get('decode_s', 0):.0f}s, detect {tm.get('detect_s', 0):.0f}s, "
                 f"shuttle {tm.get('shuttle_s', 0):.0f}s, view {tm.get('view_s', 0):.0f}s)")
     t_p = time.monotonic() - t_track
     t_s = tm.get("shuttle_s", 0.0)
-
+    keep = sorted(done)
+    n_all = len(windows)
+    windows = [windows[k] for k in keep]
+    det_frames = sorted((f for k in keep for f in done[k][0]), key=lambda f: f[0])
+    agree = sorted((x for k in keep for x in done[k][1]), key=lambda x: x[0])
+    sh_parts = [done[k][2] for k in keep]
+    coverage = (f"tracked {len(keep)} of {n_all} rally windows" + (" (time limit reached)" if len(keep) < n_all else "")
+                + (f", {int(tm.get('extended', 0))} extended for long rallies" if tm.get("extended") else ""))
+    log(coverage)
+    inp = {**inp, "_coverage": coverage}
+    stages["players"] = {"status": "ok", "seconds": round(t_p, 1), "metric": None}
+    stages["shuttle"] = {"status": "ok", "seconds": round(t_s, 1), "metric": None}
+    log("assembling report")
     sections = assemble(teaser, stages, inp, windows, det_frames, agree, sh_parts, fit, our_tap=our_tap)
     return _finish(teaser, stages, sections, t_all)
 
@@ -197,7 +247,8 @@ def assemble(teaser, stages, inp, windows, det_frames, agree, sh_parts, fit, our
         r.id = i + 1
     tracked = [r for r in all_rallies if not r.excluded]
     vs = float(np.mean(vis_share)) if vis_share else 0.0
-    stages["shuttle"].update(status="ok" if vs > 0.3 else "gated", metric=f"shuttle seen in {round(100 * vs)}% of rally-window frames")
+    stages["shuttle"].update(status="ok" if vs > 0.3 else "gated",
+                             metric=f"shuttle seen in {round(100 * vs)}% of rally-window frames; {inp.get('_coverage', '')}".rstrip("; "))
     stages["rallies"] = {"status": "ok" if len(tracked) >= A.MIN_RALLIES else "gated", "seconds": 0.0,
                          "metric": f"{len(tracked)} of {len(all_rallies)} scoreboard points matched to a tracked rally"}
 

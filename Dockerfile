@@ -32,7 +32,7 @@ RUN git clone https://github.com/qaz812345/TrackNetV3 /opt/TrackNetV3 \
 COPY VERSION /app/VERSION
 COPY contract /app/contract
 COPY worker /app/worker
-ENV SHUTTLEAI_MODELS=/models PYTHONPATH=/app/worker:/opt/TrackNetV3
+ENV SHUTTLEAI_MODELS=/models PYTHONPATH=/app/worker:/opt/TrackNetV3 SHUTTLEAI_REQUIRE_CUDA=1
 
 # Start-up check at build time: if the worker can't import (missing lib, bad dependency), the
 # build fails here instead of the workers crash-looping and RunPod rolling the release back.
