@@ -14,7 +14,7 @@ while (st := rp.status(rid))["status"] not in ("COMPLETED", "FAILED", "CANCELLED
     print(f"  {time.time() - t:4.0f}s {st['status']}", flush=True)
     time.sleep(5)
 out = st.get("output") or {}
-keys = ("worker_version", "runtime", "gpu", "torch", "ort", "ort_providers", "ort_session_providers", "ort_error", "ok")
+keys = ("worker_version", "runtime", "gpu", "torch", "ort", "ort_providers", "ort_session_providers", "cuda_diag", "ort_error", "ok")
 print(json.dumps({k: out.get(k) for k in keys if k in out}, indent=1))
 if not cpu:
     sp = out.get("ort_session_providers") or []

@@ -7,6 +7,9 @@ jsonschema>=4.21
 numpy<2
 scipy>=1.11                       # tracker (Hungarian) + court refinement (least squares)
 opencv-python-headless>=4.10,<4.11
-onnxruntime-gpu>=1.19
+# Pinned: CUDA 12 + cuDNN 9 build, matching torch 2.7.1+cu128's bundled libraries. Unpinned pip
+# picked 1.32, which ran every session on CPU on RunPod (worker 0.4.2 health). Bump only with a
+# health check showing ort_session_providers = CUDA.
+onnxruntime-gpu==1.22.0
 yt-dlp>=2024.12.13
 huggingface_hub>=0.24             # build time: model download

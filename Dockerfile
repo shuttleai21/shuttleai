@@ -40,6 +40,12 @@ COPY contract /app/contract
 COPY worker /app/worker
 ENV SHUTTLEAI_MODELS=/models PYTHONPATH=/app/worker:/opt/TrackNetV3 SHUTTLEAI_REQUIRE_CUDA=1
 
+# Which CUDA libraries the ORT CUDA provider links against, and which are missing (no GPU at
+# build time, so libcuda.so.1 itself may show as missing; anything else missing is a real problem).
+RUN python -c "import onnxruntime, os; print('ort', onnxruntime.__version__)" \
+ && ldd "$(python -c 'import onnxruntime, os; print(os.path.join(os.path.dirname(onnxruntime.__file__), "capi", "libonnxruntime_providers_cuda.so"))')" \
+    | grep -E "cudart|cublas|cudnn|cufft|curand|not found" || true
+
 # Start-up check at build time: if the worker can't import (missing lib, bad dependency), the
 # build fails here instead of the workers crash-looping and RunPod rolling the release back.
 RUN python -c "import cv2, numpy, scipy, onnxruntime, jsonschema, runpod; import handler; \

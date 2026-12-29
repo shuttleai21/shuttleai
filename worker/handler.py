@@ -74,6 +74,8 @@ def health() -> dict:
         # what a real session *does* use: the only check that catches a silent CPU fallback
         sess = _sh._session("tracknet.onnx")
         info["ort_session_providers"] = sess.get_providers()
+        if "CUDAExecutionProvider" not in info["ort_session_providers"]:
+            info["cuda_diag"] = _cuda_diag(ort)
     except Exception as e:  # noqa: BLE001
         info.setdefault("ort_providers", [])
         info["ort_session_providers"], info["ort_error"] = [], repr(e)
@@ -86,6 +88,29 @@ def health() -> dict:
     info["ok"] = bool(info["cuda"] and info.get("torch_kernel_ok") and "CUDAExecutionProvider" in info["ort_session_providers"]
                       and info["models"] and info["ffmpeg"])
     return info
+
+
+def _cuda_diag(ort) -> dict:
+    """Why ORT's CUDA provider didn't load: the dlopen error and the libraries ldd can't find."""
+    import ctypes
+    import glob
+    out: dict = {}
+    libs = glob.glob(os.path.join(os.path.dirname(ort.__file__), "capi", "libonnxruntime_providers_cuda.so"))
+    if not libs:
+        return {"error": "libonnxruntime_providers_cuda.so not in the onnxruntime package"}
+    try:
+        ctypes.CDLL(libs[0], mode=ctypes.RTLD_GLOBAL)
+        out["dlopen"] = "ok"
+    except OSError as e:
+        out["dlopen"] = str(e)[:300]
+    try:
+        ldd = subprocess.run(["ldd", libs[0]], capture_output=True, text=True, timeout=10).stdout
+        out["missing"] = [l.split()[0] for l in ldd.splitlines() if "not found" in l]
+        out["cuda_libs"] = sorted({l.split()[0] for l in ldd.splitlines()
+                                   if any(k in l for k in ("libcudart", "libcublas", "libcudnn", "libcufft", "libcurand"))})
+    except Exception as e:  # noqa: BLE001
+        out["ldd_error"] = repr(e)
+    return out
 
 
 def probe(inp: dict) -> dict:
