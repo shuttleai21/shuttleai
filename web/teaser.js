@@ -1,6 +1,7 @@
 // Renders a teaser document (contract/match_analysis.schema.json v2.0). Sections that are null are skipped,
 // never faked. Items: 1 result · 2 lead chart · 3 game-point conversion · 4 runs/collapses · 5 clip · 6 locked · 16 data quality (short).
 import { h, mmss } from "./lib.js";
+import { voteBar, problemLink } from "./events.js";
 
 export function renderTeaser(doc, { file, unlock } = {}) {
   const us = doc.coached || "T", them = us === "T" ? "O" : "T";
@@ -21,9 +22,9 @@ export function renderTeaser(doc, { file, unlock } = {}) {
     h("div", { class: "tiles" }, snap.tiles.map((t) => h("div", { class: `tile ${t.tone || ""}` }, h("b", {}, t.value), h("span", {}, t.label)))),
     snap.spark ? sparkline(doc, us, them) : null,
     h("div", { class: "row actions" }, watch,
-      h("button", { class: "btn", type: "button", onclick: () => shareSnapshot(doc, snap) }, "⤓ Save image"),
-      h("button", { class: "btn", type: "button", onclick: () => printAll() }, "PDF")),
-    (doc.locked || []).length === 0 ? null : h("a", { class: "btn btn-primary btn-lg cta", href: "#unlock", onclick: (e) => { e.preventDefault();
+      h("button", { class: "btn", type: "button", "data-ev": "download_png", onclick: () => shareSnapshot(doc, snap) }, "⤓ Save image"),
+      h("button", { class: "btn", type: "button", "data-ev": "download_pdf", onclick: () => printAll() }, "PDF")),
+    (doc.locked || []).length === 0 ? null : h("a", { class: "btn btn-primary btn-lg cta", href: "#unlock", "data-ev": "unlock_click", onclick: (e) => { e.preventDefault();
       const d = document.getElementById("unlock"); d.open = true; d.scrollIntoView({ behavior: "smooth" }); } },
       "Unlock the full report")));
 
@@ -35,7 +36,8 @@ export function renderTeaser(doc, { file, unlock } = {}) {
       h("h2", {}, i.title),
       h("div", { class: "col" }, i.evidence.map((e) => h("div", { class: "ev" },
         h("span", { class: `ev-tag ev-${e.kind}` }, EV[e.kind] || e.kind.toUpperCase()), h("span", {}, e.text)))),
-      i.anchors && i.anchors.length ? h("div", { class: "small faint mono" }, "At ", i.anchors.map(mmss).join(" · ")) : null))));
+      i.anchors && i.anchors.length ? h("div", { class: "small faint mono" }, "At ", i.anchors.map(mmss).join(" · ")) : null,
+      voteBar(i.id, "teaser")))));
 
   const s = doc.score, m = doc.momentum;
   if (s && s.points && s.points.length) out.push(fold("chart", "Lead after every point", false, inner(leadChart(doc, us, them))));
@@ -56,7 +58,7 @@ export function renderTeaser(doc, { file, unlock } = {}) {
     } else kids.push(h("div", { class: "hint" }, "Open your video at this time to watch it. Clips play here only in the tab you uploaded from; we don't keep your video."));
     out.push(fold("clip", "The rally that cost the most", false, kids));
   }
-  out.push(fold("quality", "How sure are we?", false, inner(quality(doc))));
+  out.push(fold("quality", "How sure are we?", false, inner(quality(doc)), problemLink("quality")));
   if (doc.locked && doc.locked.length) {
     out.push(fold("unlock", "Unlock the full report", false,
       h("ul", { class: "locked" }, doc.locked.map((l) => h("li", {}, l.description))),

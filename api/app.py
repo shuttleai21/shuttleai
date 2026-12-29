@@ -11,8 +11,10 @@ spend cap), 72 h job TTL, uploads auto-deleted by the bucket's 1-day lifecycle r
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
 import secrets
 import time
 import urllib.parse
@@ -25,8 +27,10 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
+
+from analytics import FEEDBACK_PURPOSES, JOB_EVENTS, PRE_JOB_EVENTS, Analytics, clean, summarise
 
 TTL = 72 * 3600
 DAY = 24 * 3600
@@ -46,6 +50,10 @@ class Settings:
     turnstile_secret: str | None = None
     coupons: dict[str, int] = field(default_factory=dict)  # CODE -> max uses (testers; Razorpay later)
     coupon_tries_per_ip_per_day: int = 10
+    admin_token: str | None = None
+    analytics_secret: str = ""
+    gpu_rate_per_s: float = 0.000208   # RunPod 24 GB flex ~ $0.75/h; override in Render
+    cpu_rate_per_s: float = 0.0        # set CPU_RATE_PER_S from the RunPod CPU pricing page
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -60,6 +68,10 @@ class Settings:
             webhook_secret=e.get("WEBHOOK_SECRET"),
             turnstile_secret=e.get("TURNSTILE_SECRET"),
             coupons=_parse_coupons(e.get("COUPONS", "")),
+            admin_token=e.get("ADMIN_TOKEN") or None,
+            analytics_secret=e.get("ANALYTICS_SECRET") or e.get("WEBHOOK_SECRET") or "",
+            gpu_rate_per_s=float(e.get("GPU_RATE_PER_S", 0.000208)),
+            cpu_rate_per_s=float(e.get("CPU_RATE_PER_S", 0.0)),
         )
         if s.app_env == "prod":
             missing = [k for k in ("REDIS_URL", "TURNSTILE_SECRET", "WEBHOOK_SECRET", "PUBLIC_API_URL",
@@ -78,6 +90,30 @@ class CreateJob(BaseModel):
     content_type: str
     consent: bool
     turnstile_token: str | None = None
+
+
+class Feedback(BaseModel):
+    purpose: str
+    message: str = Field(min_length=3, max_length=4000)
+    email: str | None = Field(default=None, max_length=200)
+    job_id: str | None = Field(default=None, max_length=40)
+    section: str | None = Field(default=None, max_length=60)
+    context: dict | None = None
+    turnstile_token: str | None = None
+
+    @field_validator("purpose")
+    @classmethod
+    def _purpose(cls, v):
+        if v not in FEEDBACK_PURPOSES:
+            raise ValueError("unknown purpose")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        if v and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v.strip()):
+            raise ValueError("that email address doesn't look right")
+        return v.strip() if v else None
 
 
 class Unlock(BaseModel):
@@ -123,10 +159,11 @@ class StartJob(BaseModel):
 
 # ---------- app ----------
 
-def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_teaser=None) -> Starlette:
+def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_teaser=None, analytics=None) -> Starlette:
     """runpod = GPU endpoint (full report). runpod_teaser = CPU endpoint for teasers; when it isn't
     configured, teasers go to the GPU endpoint as before."""
     turnstile = turnstile or _turnstile_verify
+    A = analytics or Analytics(r2, store, settings.analytics_secret)
     rp_teaser = runpod_teaser or runpod
 
     def teaser_rp(job: dict):
@@ -180,6 +217,7 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
         t = now()
         job = {"id": job_id, "status": "awaiting_upload", "object_key": key, "size_bytes": data.size_bytes,
                "created_at": t.isoformat(), "expires_at": (t + timedelta(seconds=TTL)).isoformat()}
+        A.job_event(job, "created", {"size_mb": round(data.size_bytes / 1e6, 1), "type": ext}, section="upload")
         store.set(f"job:{job_id}", job, TTL)
         return JSONResponse({"job_id": job_id, "upload_url": r2.url("PUT", key, 3600), "upload_method": "PUT",
                              "upload_expires_s": 3600}, status_code=201)
@@ -206,6 +244,9 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
             run_id = rp_teaser.submit(payload, webhook=hook_url())
         except Exception:  # noqa: BLE001
             return err("worker_unavailable", 502, "Analysis service unavailable, try again shortly.")
+        A.job_event(job, "started", {"discipline": data.format.discipline, "points_per_game": data.format.points_per_game,
+                                     "tap": data.our_tap is not None, "finals": bool(data.user_finals),
+                                     "endpoint": "cpu" if runpod_teaser else "gpu"}, section="start")
         job.update(status="queued", runpod_id=run_id, last_poll=0, teaser_endpoint="cpu" if runpod_teaser else "gpu",
                    params={k: v for k, v in payload.items() if k not in ("source", "mode")})
         store.set(f"job:{job['id']}", job, TTL)
@@ -229,9 +270,11 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
         code = data.coupon.strip().upper()
         cap = settings.coupons.get(code)
         if not cap:
+            A.count("coupon_invalid")
             return err("invalid_coupon", 400, "That coupon code isn't valid.")
         if store.incr(f"coupon:{code}:used", 365 * DAY) > cap:
             store.incr(f"coupon:{code}:used", 365 * DAY, by=-1)
+            A.count("coupon_used_up")
             return err("coupon_used_up", 410, "That coupon has been fully used.")
         overlay_key = f"overlays/{job['id']}.json"
         payload = {**job["params"], "mode": "full", "source": {"kind": "url", "ref": r2.url("GET", job["object_key"], 3 * 3600)},
@@ -244,6 +287,7 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
             return err("worker_unavailable", 502, "Analysis service unavailable, try again shortly. Your coupon wasn't used.")
         job.update(unlocked={"via": "coupon"}, coupon=code, full_status="queued", full_runpod_id=run_id, full_last_poll=0,
                    overlay_key=overlay_key)
+        A.job_event(job, "unlocked", {"via": "coupon"}, section="unlock")
         store.set(f"job:{job['id']}", job, TTL)
         store.set(f"rp:{run_id}", {"job_id": job["id"], "kind": "full"}, TTL)
         return JSONResponse(public(job), status_code=202)
@@ -255,14 +299,23 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
         elif s == "IN_PROGRESS":
             job["full_status"] = "running"
         elif s == "COMPLETED" and "report" in (st.get("output") or {}):
-            job.update(full_status="ready", full_report=st["output"]["report"])
+            rep = st["output"]["report"]
+            job.update(full_status="ready", full_report=rep)
+            stages = (rep.get("quality") or {}).get("stages", {})
+            A.job_event(job, "full_ready", {**_run_times(st), "worker": st["output"].get("worker_version"),
+                                            "stage_s": {k: v.get("seconds") for k, v in stages.items()},
+                                            "gated": [k for k, v in stages.items() if v.get("status") == "gated"],
+                                            "coverage": (stages.get("shuttle") or {}).get("metric"),
+                                            "rallies": len(rep.get("rallies") or [])}, section="full")
         elif s in ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"):
-            code = ((st.get("output") or {}).get("failure") or {}).get("code", "worker_failed")
+            code = ((st.get("output") or {}).get("failure") or {}).get("code", "worker_failed" if s == "FAILED" else s.lower())
             job.update(full_status="unavailable" if code == "unknown_mode" else "failed", full_error=_full_error(code))
+            A.job_event(job, "full_failed", {**_run_times(st), "failure": code}, section="full")
             if job.get("coupon"):  # nothing delivered: give the coupon use back
                 store.incr(f"coupon:{job['coupon']}:used", 365 * DAY, by=-1)
                 job["coupon_refunded"] = True
                 job.pop("unlocked", None)
+                A.job_event(job, "refunded")
         return job
 
     def hook_url():
@@ -278,11 +331,21 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
         elif s == "COMPLETED":
             out = st.get("output") or {}
             if "report" in out:
-                job.update(status="teaser_ready", report=out["report"])
+                rep = out["report"]
+                job.update(status="teaser_ready", report=rep)
+                notes = " ".join((rep.get("coverage") or {}).get("notes") or [])
+                A.job_event(job, "teaser_ready", {**_run_times(st), "worker": out.get("worker_version"),
+                                                  "points": len((rep.get("score") or {}).get("points") or []),
+                                                  "insights": len(rep.get("insights") or []),
+                                                  "finals_filled": ("from your final" in notes) if (job.get("params") or {}).get("user_finals") else None},
+                            section="teaser")
             else:
-                job.update(status="failed", error=_user_error((out.get("failure") or {}).get("code", "unknown")))
+                code = (out.get("failure") or {}).get("code", "unknown")
+                job.update(status="failed", error=_user_error(code))
+                A.job_event(job, "teaser_failed", {**_run_times(st), "failure": code}, section="teaser")
         elif s in ("FAILED", "CANCELLED", "TIMED_OUT"):  # crashed or timed out (not a handled failure)
             job.update(status="failed", error=_user_error("worker_failed"))
+            A.job_event(job, "teaser_failed", {**_run_times(st), "failure": s.lower()}, section="teaser")
         return job
 
     async def get_job(req: Request):
@@ -327,8 +390,101 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
             store.set(f"job:{job['id']}", apply_result(job, st), TTL)
         return JSONResponse({"ok": True})
 
+    # ---- analytics events from the browser (text/plain body: no CORS preflight, works with keepalive) ----
+    async def events(req: Request):
+        try:
+            ev = json.loads((await req.body())[:8000] or b"{}")
+        except ValueError:
+            return Response(status_code=204)
+        typ, ip = str(ev.get("type", ""))[:40], client_ip(req)
+        day = now().strftime("%Y%m%d")
+        if store.incr(f"rl:ev:{ip}:{day}", DAY) > 2000:
+            return Response(status_code=204)
+        data = clean(ev.get("data") or {})
+        if typ in PRE_JOB_EVENTS:
+            A.count(typ)
+            if typ == "visit":
+                A.visitor(ip, req.headers.get("user-agent", ""))
+                A.count("device:" + ("phone" if data.get("mobile") else "desktop"))
+        elif typ in JOB_EVENTS and ev.get("job_id"):
+            job = store.get(f"job:{str(ev['job_id'])[:40]}")
+            if job:
+                if typ == "insight_vote":
+                    A.job_event(job, typ, {k: data.get(k) for k in ("insight", "vote", "comment", "stage")}, section="votes", append=True)
+                    A.count(f"vote:{data.get('vote')}")
+                elif typ in ("cold_start",):
+                    A.job_event(job, typ, {"cold_start_ms": data.get("ms")}, section="client")
+                elif typ in ("upload_done", "upload_failed"):
+                    A.job_event(job, typ, data, section="upload")
+                elif typ == "teaser_scroll":
+                    pct = max(float(data.get("pct") or 0), float(((job.get("a") or {}).get("engage") or {}).get("max_scroll_pct") or 0))
+                    A.job_event(job, typ, {"max_scroll_pct": round(pct)}, section="engage")
+                elif typ in ("fold_open", "overlay_play", "timeline_click", "feedback_link"):
+                    A.job_event(job, typ, data, section="engage_log", append=True)
+                else:
+                    A.job_event(job, typ, data or None, section="engage" if data else None)
+                store.set(f"job:{job['id']}", job, TTL)
+        return Response(status_code=204)
+
+    async def feedback(req: Request):
+        data, bad = await body(req, Feedback)
+        if bad:
+            return bad
+        ip = client_ip(req)
+        if settings.turnstile_secret and not turnstile(settings.turnstile_secret, data.turnstile_token, ip):
+            return err("bot_check_failed", 403, "The bot check failed. Reload the page and try again.")
+        if store.incr(f"rl:fb:{ip}:{now().strftime('%Y%m%d')}", DAY) > 10:
+            return err("rate_limited", 429, "Too many messages today. Please try again tomorrow.")
+        fid = A.feedback(data.purpose, data.message, data.email, data.job_id, data.section, data.context)
+        if data.job_id and (job := store.get(f"job:{data.job_id}")):
+            A.job_event(job, "feedback_sent", {"purpose": data.purpose}, section="feedback", append=True)
+            store.set(f"job:{job['id']}", job, TTL)
+        return JSONResponse({"ok": True, "id": fid}, status_code=201)
+
+    # ---- admin (ADMIN_TOKEN in Render; 404 when unset) ----
+    def admin_ok(req: Request) -> bool:
+        tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        return bool(settings.admin_token) and secrets.compare_digest(tok, settings.admin_token)
+
+    async def admin_stats(req: Request):
+        if not admin_ok(req):
+            return err("not_found", 404)
+        days = max(1, min(90, int(req.query_params.get("days", 7))))
+        data = await asyncio.to_thread(A.load, days)
+        ret = await asyncio.to_thread(A.retention)
+        A.maybe_housekeep()
+        recent = sorted(data["jobs"], key=lambda j: j.get("first", {}).get("created", ""), reverse=True)[:40]
+        return JSONResponse({"days": days, "summary": summarise(data, settings.gpu_rate_per_s, settings.cpu_rate_per_s),
+                             "retention": ret, "jobs": recent, "feedback": data["feedback"][:200]})
+
+    async def admin_export(req: Request):
+        if not admin_ok(req):
+            return err("not_found", 404)
+        days = max(1, min(180, int(req.query_params.get("days", 90))))
+        archive = req.query_params.get("archive") == "1"
+        return JSONResponse(await asyncio.to_thread(A.load, days, archive))
+
+    async def admin_feedback_status(req: Request):
+        if not admin_ok(req):
+            return err("not_found", 404)
+        status = (await req.json()).get("status")
+        if status not in ("new", "replied", "closed"):
+            return err("bad_request", 400, "status: new | replied | closed")
+        key = f"analytics/feedback/{req.path_params['day']}/{req.path_params['fid']}.json"
+        doc = await asyncio.to_thread(r2.get_json, key)
+        if not doc:
+            return err("not_found", 404)
+        doc["status"] = status
+        await asyncio.to_thread(r2.put_json, key, doc)
+        return JSONResponse({"ok": True})
+
     routes = [
         Route("/health", health),
+        Route("/events", events, methods=["POST"]),
+        Route("/feedback", feedback, methods=["POST"]),
+        Route("/admin/stats", admin_stats),
+        Route("/admin/export", admin_export),
+        Route("/admin/feedback/{day}/{fid}", admin_feedback_status, methods=["POST"]),
         Route("/jobs", create_job, methods=["POST"]),
         Route("/jobs/{job_id}", get_job),
         Route("/jobs/{job_id}/start", start_job, methods=["POST"]),
@@ -337,8 +493,36 @@ def create_app(settings: Settings, store, r2, runpod, turnstile=None, runpod_tea
         Route("/webhooks/runpod/{secret}", runpod_webhook, methods=["POST"]),
     ]
     mw = [Middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=["GET", "POST"],
-                     allow_headers=["content-type"])]
+                     allow_headers=["content-type", "authorization"]),
+          Middleware(Timing, analytics=A)]
     return Starlette(routes=routes, middleware=mw)
+
+
+class Timing:
+    """Render-side latency per route (daily sum + count), for the admin timings table."""
+    SKIP = ("/admin", "/webhooks", "/events")
+
+    def __init__(self, app, analytics):
+        self.app, self.A = app, analytics
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"].startswith(self.SKIP) or scope["method"] == "OPTIONS":
+            return await self.app(scope, receive, send)
+        t = time.monotonic()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            route = scope["method"] + " " + re.sub(r"/jobs/[^/]+", "/jobs/{id}", scope["path"])
+            try:
+                self.A.latency(route, (time.monotonic() - t) * 1000)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _run_times(st: dict) -> dict:
+    """RunPod's own numbers: queue wait (delayTime) and execution (executionTime), in seconds."""
+    return {"queue_s": round(st["delayTime"] / 1000, 1) if st.get("delayTime") is not None else None,
+            "exec_s": round(st["executionTime"] / 1000, 1) if st.get("executionTime") is not None else None}
 
 
 def teaser_payload(job: dict, data: StartJob, get_url: str) -> dict:

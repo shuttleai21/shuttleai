@@ -6,13 +6,17 @@ import os
 os.environ["SHUTTLEAI_API_AUTOSTART"] = "0"
 
 import app as appmod  # noqa: E402
+from analytics import Analytics  # noqa: E402
 from store import MemoryStore  # noqa: E402
 
 
-def call(app, method, path, body=None, ip="1.2.3.4"):
+def call(app, method, path, body=None, ip="1.2.3.4", headers=None):
     raw = json.dumps(body).encode() if body is not None else b""
-    scope = {"type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": b"",
-             "headers": [(b"content-type", b"application/json"), (b"x-forwarded-for", ip.encode())],
+    path, _, qs = path.partition("?")
+    hdrs = [(b"content-type", b"application/json"), (b"x-forwarded-for", ip.encode()), (b"user-agent", b"test")]
+    hdrs += [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    scope = {"type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": qs.encode(),
+             "headers": hdrs,
              "client": (ip, 1), "server": ("t", 80), "scheme": "http", "http_version": "1.1", "root_path": ""}
     sent, out = [False], {}
 
@@ -29,18 +33,31 @@ def call(app, method, path, body=None, ip="1.2.3.4"):
             out["body"] = out.get("body", b"") + msg.get("body", b"")
 
     asyncio.run(app(scope, receive, send))
-    return out["status"], json.loads(out["body"] or b"null")
+    return out["status"], json.loads(out.get("body") or b"null")
 
 
 class FakeR2:
     def __init__(self):
-        self.objects = {}
+        self.objects, self.json = {}, {}
 
     def url(self, method, key, expires):
         return f"https://r2.test/{method}/{key}?exp={expires}"
 
     def head_size(self, key):
         return self.objects.get(key)
+
+    # server-side JSON objects (analytics/feedback), kept in memory
+    def put_json(self, key, obj):
+        self.json[key] = json.loads(json.dumps(obj))
+
+    def get_json(self, key):
+        return self.json.get(key)
+
+    def delete(self, key):
+        self.json.pop(key, None)
+
+    def list(self, prefix, limit=10000):
+        return sorted(k for k in self.json if k.startswith(prefix))[:limit]
 
 
 class FakeRunPod:
@@ -60,7 +77,7 @@ class FakeRunPod:
 def make(**kw):
     s = appmod.Settings(webhook_secret="hook", public_api_url="https://api.test", **kw)
     r2, rp, store = FakeR2(), FakeRunPod(), MemoryStore()
-    app = appmod.create_app(s, store, r2, rp, turnstile=lambda *a: True)
+    app = appmod.create_app(s, store, r2, rp, turnstile=lambda *a: True, analytics=Analytics(r2, store, "k", sync=True))
     app.state.test_store = store
     return app, r2, rp
 
@@ -220,7 +237,8 @@ def test_parse_coupons():
 def test_teaser_on_cpu_endpoint_full_on_gpu_with_teaser_reused():
     s = appmod.Settings(webhook_secret="hook", public_api_url="https://api.test", coupons={"TESTER": 5})
     r2, gpu, cpu, store = FakeR2(), FakeRunPod(), FakeRunPod(), MemoryStore()
-    app = appmod.create_app(s, store, r2, gpu, turnstile=lambda *a: True, runpod_teaser=cpu)
+    app = appmod.create_app(s, store, r2, gpu, turnstile=lambda *a: True, runpod_teaser=cpu,
+                            analytics=Analytics(r2, store, "k", sync=True))
     app.state.test_store = store
     jid = call(app, "POST", "/jobs", NEW)[1]["job_id"]
     r2.objects[_job_key(app, jid)] = 1000

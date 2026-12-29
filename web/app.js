@@ -2,6 +2,8 @@ import { h, $, api, putFile, mb, mmss, wake } from "./lib.js";
 import { renderTeaser } from "./teaser.js";
 import { renderFull } from "./full.js";
 import { Progress, resetProgress } from "./progress.js";
+import { track, trackOnce, setJob, installReportTracking, observeLocked } from "./events.js";
+import { feedbackPage } from "./feedback.js";
 
 const app = $("#app");
 // The chosen file stays in this tab's memory only, so the teaser clip can play from it. Never stored.
@@ -16,9 +18,12 @@ const FORMATS = {
 function route() {
   const m = location.hash.match(/^#\/job\/([\w-]+)/);
   if (m) return jobPage(m[1]);
+  setJob(null);
+  if (location.hash.startsWith("#/feedback")) return feedbackPage(app, new URLSearchParams(location.hash.split("?")[1] || ""), mountTurnstile);
   uploadPage();
 }
 window.addEventListener("hashchange", route);
+track("visit", { mobile: matchMedia("(pointer:coarse)").matches, w: innerWidth, page: location.hash.split("?")[0] || "#/" });
 route();
 
 // ---------------- upload ----------------
@@ -49,6 +54,7 @@ function uploadPage() {
     const r = canvas.getBoundingClientRect();
     const x = (e.clientX - r.left) * (canvas.width / r.width), y = (e.clientY - r.top) * (canvas.height / r.height);
     st.tap = { t: probe ? probe.currentTime : 0, x, y };
+    trackOnce("tap_set");
     drawFrame();
     const g = canvas.getContext("2d");
     g.strokeStyle = "#6aabf7"; g.lineWidth = Math.max(3, canvas.width / 300);
@@ -72,7 +78,7 @@ function uploadPage() {
         const a = h("input", { type: "number", min: 0, max: 40, placeholder: "us", "aria-label": `Game ${g} our score` });
         const b = h("input", { type: "number", min: 0, max: 40, placeholder: "them", "aria-label": `Game ${g} their score` });
         const upd = () => {
-          if (a.value !== "" && b.value !== "") st.finals[g] = { ours: +a.value, theirs: +b.value };
+          if (a.value !== "" && b.value !== "") { st.finals[g] = { ours: +a.value, theirs: +b.value }; trackOnce("finals_entered"); }
           else delete st.finals[g];
         };
         a.oninput = b.oninput = upd;
@@ -119,6 +125,7 @@ function uploadPage() {
     if (!file.type.startsWith("video/")) return showErr("That isn't a video file.");
     if (file.size > 2048 * 1048576) return showErr("That file is over 2 GB. Trim it or export at 720p.");
     st.file = file;
+    track("file_chosen", { size_mb: Math.round(file.size / 1e6) });
     fileInfo.textContent = `${file.name} · ${mb(file.size)}`;
     grabFrame(false);
     validate();
@@ -132,6 +139,7 @@ function uploadPage() {
       probe.src = URL.createObjectURL(st.file);
       probe.addEventListener("loadedmetadata", () => {
         st.duration = probe.duration;
+        st.height = probe.videoHeight;
         fileInfo.textContent = `${st.file.name} · ${mb(st.file.size)} · ${mmss(probe.duration)}`;
         if (probe.duration < 60) showErr("This video is under a minute. Upload a full match for a useful analysis.");
         probe.currentTime = probe.duration * 0.33;
@@ -168,14 +176,26 @@ function uploadPage() {
     prog.el.scrollIntoView({ behavior: "smooth", block: "center" }); // on phones the button sits below the fold
     try {
       prog.set("connect");
+      track("analyse_clicked");
+      const tWake = performance.now();
       if (!(await wake())) {
         throw Object.assign(new Error("The shuttleAI server isn't responding right now. Please try again in a minute."), { code: "network" });
       }
       const job = await api("/jobs", { method: "POST", body: {
         filename: st.file.name, size_bytes: st.file.size, content_type: st.file.type || "video/mp4",
         consent: true, turnstile_token: st.token } });
+      track("cold_start", { ms: Math.round(performance.now() - tWake) }, job.job_id);
       prog.set("upload", 0);
-      await putFile(job.upload_url, st.file, (p) => prog.set("upload", p));
+      const tUp = performance.now();
+      try {
+        await putFile(job.upload_url, st.file, (p) => prog.set("upload", p));
+      } catch (e) {
+        track("upload_failed", { after_s: Math.round((performance.now() - tUp) / 1000), size_mb: Math.round(st.file.size / 1e6) }, job.job_id);
+        throw e;
+      }
+      const upS = (performance.now() - tUp) / 1000;
+      track("upload_done", { upload_s: Math.round(upS), mbps: Math.round(st.file.size * 8 / 1e6 / Math.max(upS, 0.1) * 10) / 10,
+        size_mb: Math.round(st.file.size / 1e6), duration_min: Math.round((st.duration || 0) / 6) / 10, height: st.height || null }, job.job_id);
       const f = FORMATS[st.format];
       await api(`/jobs/${job.job_id}/start`, { method: "POST", body: {
         format: { discipline: st.discipline, points_per_game: f.points_per_game, cap: f.cap, games_to_win: f.games_to_win },
@@ -254,6 +274,7 @@ async function jobPage(id) {
 
 function showFull(id, job) {
   const doc = job.full_report;
+  setJob(id); installReportTracking(); track("full_view");
   const overlayUrl = `${window.SHUTTLEAI.API_URL.replace(/\/$/, "")}/jobs/${id}/overlay`;
   app.replaceChildren(...renderTeaser(doc, { file: session.file, jobId: id }).slice(0, 1),
     h("div", { class: "eyebrow" }, "Full Coach Report"),
@@ -265,8 +286,10 @@ function showFull(id, job) {
 function showTeaser(id, job) {
   if (job.full_status === "ready" && job.full_report) return showFull(id, job);
   const unlockBox = h("div", { class: "col" });
+  setJob(id); installReportTracking(); track("teaser_view");
   app.replaceChildren(...renderTeaser(job.report, { file: session.file, jobId: id, unlock: () => unlockBox }));
   window.scrollTo(0, 0);
+  observeLocked();
   renderUnlock(id, job, unlockBox);
 }
 

@@ -67,18 +67,24 @@ def health() -> dict:
     except Exception as e:  # noqa: BLE001
         info["cuda"], info["torch_kernel_ok"], info["torch_error"] = info.get("cuda", False), False, repr(e)
     try:
-        import onnxruntime as ort
+        from shuttleai import shuttle as _sh
+        ort = _sh.ort_module()
         info["ort"] = ort.__version__
-        info["ort_providers"] = ort.get_available_providers()
+        info["ort_providers"] = ort.get_available_providers()   # what it *could* use
+        # what a real session *does* use: the only check that catches a silent CPU fallback
+        sess = _sh._session("tracknet.onnx")
+        info["ort_session_providers"] = sess.get_providers()
     except Exception as e:  # noqa: BLE001
-        info["ort_providers"], info["ort_error"] = [], repr(e)
+        info.setdefault("ort_providers", [])
+        info["ort_session_providers"], info["ort_error"] = [], repr(e)
     ff = shutil.which("ffmpeg")
     info["ffmpeg"] = subprocess.run([ff, "-version"], capture_output=True, text=True).stdout.split("\n")[0] if ff else None
     info["yt_dlp"] = subprocess.run(["yt-dlp", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("yt-dlp") else None
     info["models"] = sorted(
         {str(p.relative_to(MODELS)): p.stat().st_size for p in MODELS.rglob("*") if p.is_file()}.items()
     ) if MODELS.exists() else []
-    info["ok"] = bool(info["cuda"] and info.get("torch_kernel_ok") and "CUDAExecutionProvider" in info["ort_providers"] and info["models"] and info["ffmpeg"])
+    info["ok"] = bool(info["cuda"] and info.get("torch_kernel_ok") and "CUDAExecutionProvider" in info["ort_session_providers"]
+                      and info["models"] and info["ffmpeg"])
     return info
 
 

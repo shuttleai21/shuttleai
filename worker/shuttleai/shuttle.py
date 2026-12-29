@@ -37,18 +37,52 @@ class ShuttleTrack:
                 "conf": [round(float(c), 3) for c in self.conf]}
 
 
+_ORT = None
+
+
+def ort_module():
+    """onnxruntime, with the CUDA/cuDNN libraries loaded first.
+
+    onnxruntime-gpu lists CUDAExecutionProvider as *available* even when it can't load
+    libcudnn / libcublas, and then silently runs every session on the CPU (worker 0.4.1 bench:
+    both models on CPU). In our image those libraries ship inside PyTorch's pip packages
+    (site-packages/nvidia/*/lib), so: import torch (loads them into the process), then
+    ort.preload_dlls() (ORT >= 1.21) for anything still missing."""
+    global _ORT
+    if _ORT is None:
+        try:
+            import torch  # noqa: F401
+        except Exception:  # noqa: BLE001 - CPU image / dev box: no torch, CPU sessions are fine
+            pass
+        import onnxruntime as ort
+        if hasattr(ort, "preload_dlls"):
+            try:
+                ort.preload_dlls()
+            except Exception as e:  # noqa: BLE001
+                print(f"[ort] preload_dlls failed: {e!r}", flush=True)
+        _ORT = ort
+    return _ORT
+
+
 def providers() -> list[str]:
     """CUDA then CPU. Not TensorRT: it is listed first on RunPod images but builds engines for
     minutes on first use, which a serverless cold start can't afford."""
-    import onnxruntime as ort
-    have = ort.get_available_providers()
+    have = ort_module().get_available_providers()
     return [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in have]
 
 
+def make_session(path, providers_=None):
+    ort = ort_module()
+    sess = ort.InferenceSession(str(path), providers=providers_ or providers())
+    wanted = providers_ or providers()
+    if "CUDAExecutionProvider" in wanted and "CUDAExecutionProvider" not in sess.get_providers():
+        print(f"[ort] WARNING: {Path(path).name} fell back to CPU (CUDA libraries not loadable); "
+              f"see the onnxruntime error above", flush=True)
+    return sess
+
+
 def _session(name: str, providers_=None):
-    import onnxruntime as ort
-    p = MODELS / "tracknetv3" / name
-    return ort.InferenceSession(str(p), providers=providers_ or providers())
+    return make_session(MODELS / "tracknetv3" / name, providers_)
 
 
 def frames_rgb(path: str, t0: float, dur: float | None, size=(TW, TH)):

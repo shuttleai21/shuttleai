@@ -29,6 +29,12 @@ RUN git clone https://github.com/qaz812345/TrackNetV3 /opt/TrackNetV3 \
  && cd /opt/TrackNetV3 && git checkout "$TRACKNET_REF" \
  && (head -3 LICENSE* 2>/dev/null || echo "WARNING: no LICENSE file in TrackNetV3; confirm licence before launch")
 
+# onnxruntime-gpu needs libcudnn/libcublas/libcufft...; here they live in PyTorch's pip packages
+# (site-packages/nvidia/*/lib), off the default loader path. Register them so CUDA sessions load
+# instead of silently falling back to the CPU (worker 0.4.1). The worker also preloads them.
+RUN python -c "import glob, site; d = sorted({p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/lib')}); print('nvidia lib dirs:', d); open('/etc/ld.so.conf.d/nvidia-pip.conf', 'w').write(chr(10).join(d) + chr(10))" \
+ && ldconfig && (ldconfig -p | grep -E "libcudnn.so.9|libcublasLt.so.12" || echo "WARNING: cuDNN/cuBLAS not found on the loader path")
+
 COPY VERSION /app/VERSION
 COPY contract /app/contract
 COPY worker /app/worker

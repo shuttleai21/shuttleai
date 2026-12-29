@@ -1,5 +1,6 @@
 // Full Coach Report sections (contract items 7-15). Null sections are skipped. All numbers come
 // from the document; nothing is computed here except layout.
+import { voteBar, problemLink } from "./events.js";
 import { h, mmss } from "./lib.js";
 
 const COL = { T: "var(--us)", O: "var(--them)" };
@@ -20,9 +21,10 @@ export function renderFull(doc, { file, overlayUrl } = {}) {
   const fullIns = (doc.insights || []).filter((i) => i.tier === "full");
   if (fullIns.length) out.push(card("Patterns from the tracking", fullIns.map((i) => h("article", { class: "insight" },
     h("div", { class: "row" }, i.priority ? h("span", { class: "tag-crit" }, "PRIORITY") : null, conf(i.conf)), h("h2", {}, i.title),
-    i.evidence.map((e) => h("div", { class: "ev" }, h("span", { class: `ev-tag ev-${e.kind}` }, e.kind.toUpperCase()), h("span", {}, e.text)))))));
+    i.evidence.map((e) => h("div", { class: "ev" }, h("span", { class: `ev-tag ev-${e.kind}` }, e.kind.toUpperCase()), h("span", {}, e.text))),
+    voteBar(i.id, "full")))));
   if (doc.plan && doc.plan.length) out.push(plan(doc));
-  out.push(stagesCard(doc));
+  out.push(stagesCard(doc), h("div", {}, problemLink("full_report")));
   return out;
 }
 

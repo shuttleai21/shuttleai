@@ -31,7 +31,8 @@ class Detector:
     def __init__(self, providers=None):
         import onnxruntime as ort
         from .shuttle import providers as default_providers
-        self.sess = ort.InferenceSession(str(MODELS / DET_FILE), providers=providers or default_providers())
+        from .shuttle import make_session
+        self.sess = make_session(MODELS / DET_FILE, providers or default_providers())
 
     def __call__(self, img: np.ndarray, thr: float = 0.35) -> np.ndarray:
         """img BGR -> (N, 5) boxes x1,y1,x2,y2,score for people."""
