@@ -91,9 +91,10 @@ const srv = http.createServer((q, r) => { const f = path.join(WEB, q.url.split('
   const d = await dl; let pngBytes = 0;
   if (d) { const pth = OUT + '/snapshot.png'; await d.saveAs(pth); pngBytes = fs.statSync(pth).size; }
   await page.click('text=Unlock the full report');
-  await page.fill('input[aria-label="Coupon code"]', 'wrong'); await page.click('button:has-text("Unlock")');
+  await page.locator('input[aria-label="Coupon code"]').pressSequentially('wrong'); await page.click('button:has-text("Unlock")');
   await page.waitForSelector('.err:has-text("isn\'t valid")', { timeout: 5000 });
-  await page.fill('input[aria-label="Coupon code"]', 'tester'); await page.click('button:has-text("Unlock")');
+  await page.fill('input[aria-label="Coupon code"]', '');
+  await page.locator('input[aria-label="Coupon code"]').pressSequentially('tester'); await page.keyboard.press('Enter');
   if (FULL) {
     await page.waitForSelector('text=Full Coach Report', { timeout: 20000 });
     await page.waitForTimeout(1500);

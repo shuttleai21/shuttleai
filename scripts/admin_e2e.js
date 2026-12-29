@@ -46,9 +46,9 @@ const srv = http.createServer((q, r) => {
   const privacyNeedsEmail = await page.locator('.err:has-text("Add your email")').count();
   // 4. admin
   await page.goto('http://localhost:5174/admin.html');
-  await page.fill('input[type=password]', 'wrong'); await page.click('text=Open');
+  await page.locator('input[type=password]').pressSequentially('wrong'); await page.click('text=Open');
   await page.waitForSelector('.err:has-text("Wrong admin token")');
-  await page.fill('input[type=password]', 'adm1n'); await page.click('text=Open');
+  await page.locator('input[type=password]').pressSequentially('adm1n'); await page.keyboard.press('Enter');
   await page.waitForSelector('text=Funnel', { timeout: 10000 });
   await page.screenshot({ path: OUT + '/3-admin-overview.png', fullPage: true });
   const funnel = await page.$$eval('section:has(h2:text("Funnel")) tr', (rs) => rs.slice(1).map((r) => [...r.cells].slice(0, 2).map((c) => c.textContent)));

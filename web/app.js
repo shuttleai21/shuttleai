@@ -315,7 +315,7 @@ function renderUnlock(id, job, box) {
       btn.disabled = false;
     }
   };
-  input.onkeydown = (e) => e.key === "Enter" && btn.click();
+  input.onkeydown = (e) => { if (e.key === "Enter") btn.click(); }; // braces: returning false would cancel every keystroke
   box.replaceChildren(h("div", { class: "coupon" }, input, btn), msg);
 }
 

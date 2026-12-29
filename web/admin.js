@@ -18,7 +18,7 @@ function login(msg) {
   const go = h("button", { class: "btn btn-primary", type: "button" }, "Open");
   const err = h("div", { class: msg ? "err" : "hidden" }, msg || "");
   go.onclick = () => { st.token = inp.value.trim(); load(); };
-  inp.onkeydown = (e) => e.key === "Enter" && go.click();
+  inp.onkeydown = (e) => { if (e.key === "Enter") go.click(); }; // braces: returning false would cancel every keystroke
   app.replaceChildren(h("section", { class: "card col" }, h("h1", {}, "Admin"), h("div", { class: "row" }, inp, go), err));
 }
 
